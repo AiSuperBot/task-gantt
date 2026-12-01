@@ -230,6 +230,18 @@ Choose **Export as PNG** from the view's **⋯** menu, or run the command, to sa
 
 ## Work plan for a quarter or a half (PPTX)
 
+### Why did it slip?
+
+Enter a reason in the overdue line of the task detail panel, its **Deviation** row or the editable **Deviation** table column. Open the Attention preset to fill several reasons. The status report includes the reason beside the overdue date. A change of status preserves the reason. The frontmatter key can be renamed in Settings.
+
+### Local facts for a team lead
+
+In **Board facts file**, set a vault-relative JSON path such as `.task-gantt/board.json` and open the team board. Leave the setting empty on worker devices. The file describes the last open board, its ten upcoming workdays, sprint, people, projects and status groups, followed by one record per task. A record includes links, the first 1,200 characters of its body, the workdays since modification, completion and the reason for delay. Changes settle for three seconds before writing. Equal data keeps the existing file. Choose a path outside any shared room.
+
+### Export a work plan
+
+Export also saves a sibling `.plan.json` file with the exact tasks drawn, their dates and owners. Keep it with the deck for the end-of-period comparison. Each export chooses a free name.
+
 **Export work plan (PPTX)…** (the view's **⋯** menu, or the command) asks for a period (this or the next quarter, this or the next half) and saves the board's plan for it as a PowerPoint slide, in Hebrew and right to left, as a תוכנית עבודה (ת"ע) is drawn:
 
 - **The calendar** runs from right to left under the title, the period and the board's name: the Hebrew months by their real dates, the Gregorian months under them, and a red line at today.
@@ -300,6 +312,7 @@ The body is the task description (shown in the detail panel).
 | `milestone` | `true` for a diamond (zero duration). |
 | `priority` | `urgent` (or `expedite`, `דחוף`, any case) marks [urgent interrupting work](#urgent-work). Other values (`high`, …) are normal work. |
 | `interrupts` | On urgent work: links to the tasks it interrupted (written by **Mark as urgent**, removed by **Resume**; may be edited by hand). |
+| `deviation` | Why a task slipped. The reason stays on the note through status changes. |
 | `blocker` | What a task in a Deferred status (Blocked) is waiting for, in a line ([Blocked work](#blocked-work-what-is-it-waiting-for)). Cleared when the task leaves the Deferred group. |
 | `gcal` | `true` opts the task into [Google Calendar sync](#google-calendar-sync-optional-desktop-only) (only used when **Sync flagged tasks only** is on). |
 | `gcalId` | Set automatically once the task is pushed to Google Calendar — the linked event's ID. Don't edit by hand. |

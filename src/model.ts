@@ -294,6 +294,7 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
       priority: fmText(fm[k.priority]) || undefined,
       status: fm[k.status] != null ? String(fm[k.status]) : undefined,
       completed: parseStored(fm[k.completed], settings.tz)?.date,
+      deviation: fmText(fm[k.deviation]) || undefined,
       blocker: fmText(fm[k.blocker]) || undefined,
       assignees: fmList(fm[k.assignee]),
       kind,

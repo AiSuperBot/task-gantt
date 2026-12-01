@@ -29,3 +29,4 @@ sample files/
 .claude/
 .mcp.json
 docs/agent-team.md
+/test/actual.mjs

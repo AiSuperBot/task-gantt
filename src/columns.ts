@@ -235,6 +235,19 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     edit: (ctx, cell, row) => openListEditor(ctx, cell, row.task!, "tags"),
     editAria: () => tr().editTags,
   },
+  {
+    kind: "cell", id: "deviation", label: () => "Deviation", width: 170, optional: true,
+    sortKey: t => (t.deviation ?? "").toLowerCase(),
+    paint: (_ctx, cell, row) => { cell.createSpan({ cls: "ogantt-td-text", text: row.task!.deviation ?? "" }); },
+    edit: (ctx, cell, row) => {
+      const t = row.task!;
+      ctx.inlineInput(cell, t.deviation ?? "", () => cell.setText(t.deviation ?? ""), async raw => {
+        await ctx.mutate(tr().undoEdit(t.name), [t.path], () => writeField(ctx.app, t.path, ctx.settings.keys.deviation, raw.trim() || undefined));
+        await ctx.refresh();
+      });
+    },
+    editAria: () => "Edit the reason for delay",
+  },
 ];
 
 // ----- custom field columns -----

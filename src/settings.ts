@@ -1,3 +1,4 @@
+import { validFactsPath } from "./fact-file";
 import { App, Notice, Platform, PluginSettingTab, Setting, TextComponent } from "obsidian";
 // declarative-settings types (@since 1.13.0); type-only references call no runtime API,
 // so they don't trip no-unsupported-api while minAppVersion stays at 1.11.4.
@@ -114,6 +115,7 @@ export interface GanttSettings {
   dateFormatMigrated?: boolean;
   // the plan assistant's server: OpenAI-compatible, on the LAN (Ollama, vLLM, llama.cpp, LM Studio); its key, when one is needed, lives
   // in SecretStorage (aiKey below), never here
+  aiDataFile: string;
   ai: AiSettings;
   // push FS successors when a slipping predecessor overlaps them
   autoScheduleFS: boolean;
@@ -192,6 +194,7 @@ export interface GanttSettings {
     priority: string; // priority (urgent marks interrupting work)
     interrupts: string; // links from urgent work to the tasks it interrupted
     completed: string; // the day the task entered the Completed group (written with the status)
+    deviation: string;
     blocker: string; // why it is blocked (only while in the Deferred group; cleared on leaving it)
   };
 }
@@ -255,6 +258,7 @@ export interface GcalSyncState {
 }
 
 export const DEFAULT_SETTINGS: GanttSettings = {
+  aiDataFile: "",
   rootFolder: "",
   taskTemplate: "",
   ai: { url: "", model: "", api: "chat", chatPath: "/chat/completions", embedModel: "", embedPath: "/embeddings", body: "", headers: "", timeout: 180, instructions: "" },
@@ -332,6 +336,7 @@ export const DEFAULT_SETTINGS: GanttSettings = {
     priority: "priority",
     interrupts: "interrupts",
     completed: "completed",
+    deviation: "deviation",
     blocker: "blocker",
   },
 };
@@ -1155,6 +1160,14 @@ export class GanttSettingTab extends PluginSettingTab {
     const cfWarnings = this.customFieldWarnings();
 
     const items: SettingDefinitionItem[] = [
+      { name: "Board facts file", desc: "Optional vault-relative JSON path for your local assistant. Leave blank to turn it off.", render: x => x.addText(t => {
+        t.setValue(s.aiDataFile).setPlaceholder(".task-gantt/board.json");
+        t.inputEl.addEventListener("change", () => {
+          const value = t.getValue().trim();
+          if (value && !validFactsPath(value)) { new Notice("Choose a vault-relative .json path."); t.setValue(s.aiDataFile); return; }
+          s.aiDataFile = value; this.save();
+        });
+      }) },
       { name: tr().setDefaultFolderName, desc: tr().setDefaultFolderDesc, render: (x) => this.ctlRootFolder(x) },
       { name: tr().setRecurseName, desc: tr().setRecurseDesc, render: (x) => this.ctlRecurse(x) },
       { name: tr().setTemplateName, desc: tr().setTemplateDesc, render: (x) => this.ctlTemplate(x) },

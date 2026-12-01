@@ -42,6 +42,7 @@ export interface Task {
   priority?: string; // priority (urgent / expedite / דחוף = urgent interrupting work)
   status?: string; // a StatusDef.id
   completed?: string; // the day it entered the Completed group, YYYY-MM-DD (absent: unknown)
+  deviation?: string; // retained after a late task is completed
   blocker?: string; // what it is waiting for (while in the Deferred group)
   // assignees (multi-valued; frontmatter may hold one value or a list)
   assignees: string[];

@@ -67,3 +67,5 @@ _Avoid_: Property, Attribute, Metadata
 **Tag**:
 Obsidian's native tags (frontmatter `tags:` + body `#tag`). Multi-valued; used by filters, grouping and the Tags column. Where a Group (folder) is exclusive, one place only, tags are **additive multiple membership** (a drag and drop onto a tag group adds the tag; when grouped, a task appears in several groups). Reading includes body `#tag`s, but tags are added and removed in the frontmatter `tags:`.
 _Avoid_: Label, Category, Keyword
+
+**Deviation reason** — the explanation the team records when a task slips. **Plan snapshot** — the dated tasks saved alongside an exported work plan.

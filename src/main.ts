@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
+import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
 import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab } from "./settings";
 import { GanttView } from "./view";
 import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
@@ -10,6 +10,9 @@ import { usePopoverKeys } from "./popover";
 import { migrateRenamedPath, schedulePush, syncGcal } from "./gcal/sync";
 import { isConnected } from "./gcal/auth";
 import { migrateLegacySecrets } from "./gcal/secrets";
+import { boardData, factsText } from "./ai";
+import { saveFacts, validFactsPath } from "./fact-file";
+import { todayIndex } from "./timeline";
 import { AiView, VIEW_TYPE_AI } from "./ai-view";
 
 export default class GanttPlugin extends Plugin {
@@ -27,7 +30,7 @@ export default class GanttPlugin extends Plugin {
     this.registerView(VIEW_TYPE_GANTT, (leaf) => new GanttView(leaf, this));
     this.registerView(VIEW_TYPE_AI, (leaf) => new AiView(leaf, this));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
-      if (leaf?.view instanceof GanttView) this.recentBoard = leaf.view;
+      if (leaf?.view instanceof GanttView) { this.recentBoard = leaf.view; this.scheduleFacts(); }
     }));
     this.addCommand({ id: "open-ai", name: t().aiOpen, callback: () => void this.openAi() });
     // Page preview for links in the body and assignee
@@ -82,28 +85,33 @@ export default class GanttPlugin extends Plugin {
     // debounce local edits into a push (scope and diffing are handled by the sync engine)
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
-        if (file.extension === "md") schedulePush(this);
+        if (file.extension === "md") { schedulePush(this); this.scheduleFacts(); }
       })
     );
     // renames re-key the sync state; a folder rename carries its boards' view setup along, and collapsed parent tasks follow on closed boards too
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
+        if (file instanceof TFile || file instanceof TFolder) this.scheduleFacts();
         if (file instanceof TFile) migrateRenamedPath(this, oldPath, file.path);
         if (file instanceof TFile || file instanceof TFolder) this.moveBoards(oldPath, file.path);
       })
     );
     // deletions schedule the orphan cleanup
     this.registerEvent(
-      this.app.vault.on("delete", () => schedulePush(this))
+      this.app.vault.on("delete", () => { schedulePush(this); this.scheduleFacts(); })
     );
 
     // notification scheduler: every minute, send triggers that arrived since the last check.
     // triggers missed while Obsidian was closed are skipped (no burst on startup).
     this.app.workspace.onLayoutReady(() => {
       this.lastNotifyCheck = Date.now();
+      let lastDay = todayIndex(new Date(),this.settings.tz);
+      this.scheduleFacts();
       this.registerInterval(
         window.setInterval(() => {
           const now = Date.now();
+          const day = todayIndex(new Date(now),this.settings.tz);
+          if (day !== lastDay) { lastDay = day; this.scheduleFacts(); }
           // after a sleep, alerts older than two minutes aren't sent in a burst
           const from = Math.max(this.lastNotifyCheck, now - 120_000);
           this.lastNotifyCheck = now;
@@ -270,6 +278,7 @@ export default class GanttPlugin extends Plugin {
 
   // save appearance-only settings (colours, statuses, icons, column widths) and redraw every open board and the settings tab, without re-reading tasks
   async saveLook(): Promise<void> {
+    this.scheduleFacts();
     await this.saveData(this.settings);
     this.settingTab?.refreshIfOpen();
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) leaf.view.rerender();
@@ -278,12 +287,14 @@ export default class GanttPlugin extends Plugin {
   // settings changed on another device (sync): reload them into open boards and the settings tab, so this window's old copy never overwrites them
   async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();
+    this.scheduleFacts();
     this.settingTab?.refreshIfOpen();
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) leaf.view.reloadBoard();
   }
 
   // save and reload the boards; automatic status runs once after the save (waiting while typing goes on), not once per board
   async saveSettings(): Promise<void> {
+    this.scheduleFacts();
     await this.saveData(this.settings);
     this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT).forEach((leaf: WorkspaceLeaf) => {
       const v = leaf.view;
@@ -296,7 +307,31 @@ export default class GanttPlugin extends Plugin {
     }, 1000);
   }
 
+  private factsTimer?: number;
+  private factsBusy = false;
+  private factsRevision = 0;
+  private disposed = false;
+  scheduleFacts(): void {
+    this.factsRevision++;
+    window.clearTimeout(this.factsTimer);
+    if (!this.disposed && this.settings.aiDataFile) this.factsTimer = window.setTimeout(() => void this.writeFacts(), 3000);
+  }
+  private async writeFacts(): Promise<void> {
+    if (this.factsBusy || this.disposed) return;
+    const rev = this.factsRevision, path = this.settings.aiDataFile, view = this.lastBoard();
+    if (!view || !validFactsPath(path)) return;
+    this.factsBusy = true;
+    try {
+      await view.fresh();
+      const text = factsText(await boardData({...view.aiBoard(),hebrew:true}));
+      if (!this.disposed && rev === this.factsRevision && view === this.lastBoard()) await saveFacts(this.app.vault,path,text);
+    } catch (error) { console.error("Task Gantt: could not save board facts", error); new Notice("Task Gantt could not write the board facts file."); }
+    finally { this.factsBusy = false; if (!this.disposed && rev !== this.factsRevision) this.scheduleFacts(); }
+  }
+
   onunload(): void {
+    this.disposed = true;
+    window.clearTimeout(this.factsTimer);
     if (this.autoTimer != null) window.clearTimeout(this.autoTimer);
     this.autoTimer = null;
   }

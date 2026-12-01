@@ -2,6 +2,7 @@
 // servers send), the tools a model may call (find tasks, read one, propose changes), the system prompt and what is said with each
 // request, and the change set a proposal makes: its own edits plus the dependent tasks the cascade would move. Nothing here writes;
 // the board applies a proposal only after the user approves it, as one undoable step.
+import { withTaskLines } from "./actual";
 import type { StatusDef, Task } from "./types";
 import { anchorEnd, anchorStart, bodyOf, GROUP_HINTS, statusGroupOf } from "./model";
 import { addWorkdays, cascadeDates, endForDuration, keepDurationOnStartChange, nextWorkday, taskDuration, weekday, workdaysBetween, ScheduleOptions } from "./schedule";
@@ -20,6 +21,7 @@ export interface AiBoard {
   sprint?: { name: string; from: number; to: number }; // the current sprint (day numbers)
   hebrew?: boolean; // the request is in Hebrew: dates in words come in Hebrew, and its status words are named
   attention: (t: Task) => string[]; // a task's warnings in words (urgent, overdue, …)
+  modifiedDay?: (path: string) => number | undefined;
   read: (path: string) => Promise<string>; // a task note's text
   similar?: (query: string, texts: string[]) => Promise<number[] | null>; // each text's closeness in meaning (0 to 1), with embeddings set
 }
@@ -403,6 +405,7 @@ function row(b: AiBoard, t: Task): Record<string, unknown> {
   const waits = t.deps.map((d) => b.tasks.find((x) => x.path === d.path)?.name).filter(Boolean);
   const r: Record<string, unknown> = { task: t.name, project: projectOf(t) || undefined, assignees: t.assignees.map(linkLabel), status: statusLabel(b, t.status) || undefined, start: anchorStart(t), end: anchorEnd(t), when: when(b, t) };
   if (t.progress) r.progress = `${t.progress}%`;
+  if (t.deviation) r.deviation = t.deviation;
   if (t.blocker) r.blocker = t.blocker;
   const att = b.attention(t);
   if (att.length) r.attention = att;
@@ -468,9 +471,15 @@ function resolve(b: AiBoard, q: string): Task | string {
 async function getTask(b: AiBoard, q: string): Promise<string> {
   const t = resolve(b, q);
   if (typeof t === "string") return `Error: ${t}`;
+  return JSON.stringify(await taskFacts(b, t));
+}
+export async function taskFacts(b: AiBoard, t: Task) {
   const name = (p?: string) => b.tasks.find((x) => x.path === p)?.name;
   const body = bodyOf(await b.read(t.path)).trim();
-  return JSON.stringify({
+  const modified = b.modifiedDay?.(t.path);
+  return {
+    path: t.path, status_group: statusGroupOf(b.statuses,t.status) ?? "active", completed: t.completed,
+    modified_workdays_ago: modified === undefined ? undefined : workdaysBetween(modified+1,b.today,b.opts.cal),
     ...row(b, t),
     kind: t.kind,
     milestone: t.milestone || undefined,
@@ -481,8 +490,8 @@ async function getTask(b: AiBoard, q: string): Promise<string> {
     waits_on: t.deps.map((d) => ({ task: name(d.path), link: d.type })), // apart, so a reason copied from here reads "DB Adapter", not "DB Adapter (FS)"
     waited_on_by: b.tasks.filter((x) => x.deps.some((d) => d.path === t.path)).map((x) => x.name),
     steps: t.cards ? `${t.cards.done} of ${t.cards.total} done` : undefined,
-    note: body.length > 1200 ? `${body.slice(0, 1200)}…` : body || undefined,
-  });
+    note: body.slice(0,1200) || undefined,
+  };
 }
 
 // the edits a proposal makes: each change checked and turned into fields, then the cascade the moved tasks set off. Errors are
@@ -609,3 +618,23 @@ function describe(e: Edit, b: AiBoard): string {
   return `- ${e.name}${e.cascaded ? " (follows its dependency)" : ""}: ${parts.join(", ")}`;
 }
 const fmt = (v: unknown) => (Array.isArray(v) ? v.join(", ") || "none" : v == null || v === "" ? "none" : String(v));
+
+export async function boardData(b: AiBoard) {
+  const tasks = [];
+  for (const task of [...b.tasks].filter(t => !isSprint(t)).sort((a,c) => a.path < c.path ? -1 : a.path > c.path ? 1 : 0)) {
+    tasks.push(await taskFacts(b, task));
+  }
+  const thursday = b.today + 3 - ((weekday(b.today) + 6) % 7);
+  const year = dayToStr(thursday).slice(0, 4);
+  const week = Math.floor((thursday - dayIndex(year + "-01-01")) / 7) + 1;
+  return {
+    kind: "task-gantt/board-facts", version: 1, board: b.folder.split("/").pop() || "/", folder: b.folder,
+    today: dayToStr(b.today), iso_week: year+"-W"+String(week).padStart(2,"0"),
+    next_workdays: Array.from({length:10}, (_,i) => dayToStr(addWorkdays(b.today,i+1,b.opts.cal))),
+    people: [...new Set(b.tasks.filter(t=>!isSprint(t)).flatMap(t => t.assignees.map(linkLabel)))].sort(),
+    projects: [...new Set(b.tasks.filter(t=>!isSprint(t)).map(projectOf).filter(Boolean))].sort(),
+    statuses: b.statuses.map(({id,label,group}) => ({id,label,group})),
+    sprint: b.sprint ? {name:b.sprint.name,start:dayToStr(b.sprint.from),end:dayToStr(b.sprint.to)} : null, tasks,
+  };
+}
+export function factsText({tasks,...header}: Awaited<ReturnType<typeof boardData>>): string { return withTaskLines(header,tasks); }

@@ -77,6 +77,7 @@ import { BoardContext, Move, MutateResult, StatusChange } from "./board";
 import { CellColumn, ColumnDef, allColumns, columnList, columnWidth, disabledLast, manualComparator, moveColumn, paintProgress, progressPct, statusKind, statusMark, taskComparator, toggleColumn, visibleColumns } from "./columns";
 import { boardColumns, boardWhen, byPerson, isSprint, reportSections } from "./lanes";
 import type { AiBoard, Edit, Fields } from "./ai";
+import { planTask, snapshotText } from "./actual";
 import { buildWorkPlan, planPeriods, PlanPeriod } from "./workplan";
 
 const ROW_H = 30; // shared row height
@@ -1188,6 +1189,7 @@ export class GanttView extends ItemView {
     // the reasons: what blocked work waits for, and what urgent work interrupts
     const why = (t: Task) => asks(t).map((e) => {
       const reason = this.reasonOf(t, e);
+      if (e === "overdue" && t.deviation) return reason + ": " + isolate(t.deviation);
       if (e === "blocked" && t.blocker) return `${reason}: ${isolate(t.blocker)}`;
       const hit = e === "urgent" ? interrupts(t) : [];
       return hit.length ? `${reason}; ${tr().interruptsWhat(hit.map((p) => isolate(this.nameOf(p))).join(", "))}` : reason;
@@ -1231,6 +1233,10 @@ export class GanttView extends ItemView {
       today: this.today(),
       folder: this.folder,
       me: this.me(),
+      modifiedDay: path => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        return file instanceof TFile ? todayIndex(new Date(file.stat.mtime),this.plugin.settings.tz) : undefined;
+      },
       attention: (t) => this.exceptionsOf(t).map((e) => EXC_TEXT[e]().toLowerCase()),
       read: async (path) => {
         const f = this.app.vault.getAbstractFileByPath(path);
@@ -1313,6 +1319,11 @@ export class GanttView extends ItemView {
         const { workPlanPptx } = await import("./workplan-pptx");
         const path = await this.app.fileManager.getAvailablePathForAttachment(`${board} ${period.start.slice(0, 7)}.pptx`.replace(/[\\/:*?"<>|]/g, "-"), "/");
         const file = await this.app.vault.createBinary(path, await workPlanPptx(plan));
+        try {
+          const text = snapshotText({kind:"task-gantt/plan-snapshot",version:1,board,folder:this.folder,period,
+            exported:new Date().toISOString(),deck:file.path,tasks:plan.tasks.map(t => planTask(t,s.statuses))});
+          await this.createSibling(file.path, ".plan.json", text);
+        } catch (error) { console.error(error); new Notice("The deck was saved but its plan snapshot could not be written."); }
         // Obsidian can't show a deck: Open hands it to the system's app (PowerPoint)
         const open = (this.app as unknown as { openWithDefaultApp?: (path: string) => void }).openWithDefaultApp;
         this.buttonNotice(tr().exportDone(file.path), tr().exportOpen, () => open?.call(this.app, file.path), 8000);
@@ -1321,6 +1332,16 @@ export class GanttView extends ItemView {
         new Notice(tr().workPlanFailed);
       }
     })()).open();
+  }
+
+  private async createSibling(deck: string, suffix: string, text: string): Promise<TFile> {
+    const base = deck.replace(/\.pptx$/i,"");
+    for (let i=0; ; i++) {
+      const path = base + (i ? " " + i : "") + suffix;
+      if (await this.app.vault.adapter.exists(path)) continue;
+      try { return await this.app.vault.create(path,text); }
+      catch (err) { if (!(await this.app.vault.adapter.exists(path))) throw err; }
+    }
   }
 
   // open the report dialog (from the board command and the ⋯ menu)
@@ -3969,6 +3990,7 @@ export class GanttView extends ItemView {
       if (e) setIcon(line.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), EXC_ICON[e]);
       line.createSpan({ text });
       if (e === "blocked") this.blockerField(line, t);
+      if (e === "overdue") this.deviationField(line, t);
     }
     for (const target of resumable) {
       box.createEl("button", { cls: "mod-cta ogantt-attention-btn", text: tr().resumeTask(isolate(this.nameOf(target))) }).onclick = () => void this.resume(target);
@@ -3977,6 +3999,12 @@ export class GanttView extends ItemView {
 
   // the blocker field, after the status: what is written shows on the cards, People and the report too. Right after a task is blocked
   // (dropped on the column, or its status changed) the cursor goes here
+  private deviationField(line: HTMLElement, t: Task): void {
+    const input = line.createEl("input", {cls:"ogantt-blocker",type:"text",attr:{placeholder:"Why is it late?", "aria-label":"Reason for delay",dir:"auto"}});
+    input.value = t.deviation ?? "";
+    input.addEventListener("change", () => void this.saveField(this.plugin.settings.keys.deviation,input.value.trim()));
+  }
+
   private blockerField(line: HTMLElement, t: Task): void {
     const input = line.createEl("input", { cls: "ogantt-blocker", type: "text", attr: { placeholder: tr().blockerAsk, "aria-label": tr().blockerAsk, dir: "auto" } });
     input.value = t.blocker ?? "";
@@ -4479,6 +4507,7 @@ export class GanttView extends ItemView {
     this.buildDates(meta, t);
 
     // status
+    if (this.disabled.has(t.path) || !isOverdue(t, this.plugin.settings.statuses, this.today())) this.deviationField(fieldRow("Deviation"),t);
     const statusSel = fieldRow(tr().fieldStatus).createEl("select", { cls: "dropdown", attr: { "aria-label": tr().fieldStatus } });
     statusSel.createEl("option", { text: "—", value: "" });
     for (const s of this.plugin.settings.statuses) {

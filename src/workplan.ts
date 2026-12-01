@@ -205,6 +205,7 @@ export interface LegendItem extends Label {
 }
 // one slide per page; each repeats the title, legend and month headers
 export interface WorkPlan {
+  tasks: Task[]; // the unique tasks that appear on the slides
   title: Label;
   subtitle: Label; // the period and the board
   legend: LegendItem[];
@@ -428,6 +429,7 @@ export function buildWorkPlan({ tasks, settings, period, board, today }: WorkPla
   return {
     title: { x: SLIDE.w - M - TITLE_W, y: M - 0.06, w: TITLE_W, h: 0.5, ...fitText(WP_TEXT.title, TITLE_W, 0.5, 26, false, true) },
     subtitle: { x: SLIDE.w - M - TITLE_W, y: 0.68, w: TITLE_W, h: 0.28, ...fitText(board ? `${period.label} · ${board}` : period.label, TITLE_W, 0.28, 13) },
+    tasks: items.map(it => it.t),
     legend: flowLegend(entries),
     hebMonths: months(heb, HEB, 11),
     months: gregMonths,

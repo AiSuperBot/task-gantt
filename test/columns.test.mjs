@@ -17,7 +17,7 @@ const ids = (cols) => cols.map((c) => c.id).join(",");
 const byId = (id) => BUILTIN_COLUMNS.find((c) => c.id === id);
 
 // ── definitions ──
-check("built-in order", ids(BUILTIN_COLUMNS) === "name,start,end,duration,progress,assignee,status,tags");
+check("built-in order", ids(BUILTIN_COLUMNS) === "name,start,end,duration,progress,assignee,status,tags,deviation");
 check("only name is non-optional", ids(BUILTIN_COLUMNS.filter((c) => !c.optional)) === "name");
 // every non-name column has an editor
 check("every cell column has paint + edit + editAria", BUILTIN_COLUMNS.filter((c) => c.kind === "cell").every((c) =>
@@ -94,9 +94,9 @@ check("unknown sort column falls back to start", sorted(ALL, settings("ghost")) 
   check("saved order wins, name stays first", ids(visibleColumns(cols, ["tags", "start"], ["tags", "end", "start"])) === "name,tags,start");
   check("order: unknown ids ignored, missing ones (a new custom field) follow in definition order",
     ids(visibleColumns(cols, ["cf:n1", "start", "end"], ["ghost", "end", "start"])) === "name,end,start,cf:n1");
-  check("list: shown in order, then hidden ones", list(["end", "start"], ["end", "start"]) === "end,start,(duration),(progress),(assignee),(status),(tags),(cf:n1)");
+  check("list: shown in order, then hidden ones", list(["end", "start"], ["end", "start"]) === "end,start,(duration),(progress),(assignee),(status),(tags),(deviation),(cf:n1)");
   const off = toggleColumn(cols, ["start", "end", "status"], [], "start", false);
-  check("hiding moves a column to the top of the hidden ones", off.visibleColumns.join(",") === "end,status" && list(off.visibleColumns, off.columnOrder) === "end,status,(start),(duration),(progress),(assignee),(tags),(cf:n1)");
+  check("hiding moves a column to the top of the hidden ones", off.visibleColumns.join(",") === "end,status" && list(off.visibleColumns, off.columnOrder) === "end,status,(start),(duration),(progress),(assignee),(tags),(deviation),(cf:n1)");
   const on = toggleColumn(cols, off.visibleColumns, off.columnOrder, "tags", true);
   check("re-showing puts it last among the shown", ids(visibleColumns(cols, on.visibleColumns, on.columnOrder)) === "name,end,status,tags");
   check("move up within the shown", moveColumn(cols, ["start", "end"], [], "end", -1)?.slice(0, 2).join(",") === "end,start");
@@ -105,10 +105,10 @@ check("unknown sort column falls back to start", sorted(ALL, settings("ghost")) 
   const hidden = moveColumn(cols, ["start"], [], "tags", -1);
   // ids the definitions don't know (a custom field mid-edit) stay where they were
   const keep = toggleColumn(cols, ["start", "cf:zz", "end"], ["start", "cf:zz", "end"], "end", false);
-  check("allColumns: built-ins, then usable custom fields only", ids(allColumns({ customFields: [{ id: "n1", key: "budget", label: "", type: "number" }, { id: "bad", key: "", label: "", type: "text" }], keys: {} })) === "name,start,end,duration,progress,assignee,status,tags,cf:n1");
+  check("allColumns: built-ins, then usable custom fields only", ids(allColumns({ customFields: [{ id: "n1", key: "budget", label: "", type: "number" }, { id: "bad", key: "", label: "", type: "text" }], keys: {} })) === "name,start,end,duration,progress,assignee,status,tags,deviation,cf:n1");
   check("unknown ids keep their visibility and place on toggle", keep.visibleColumns.join() === "start,cf:zz" && keep.columnOrder.slice(0, 3).join() === "start,cf:zz,end");
   check("unknown ids keep their place on move", moveColumn(cols, ["start", "end"], ["start", "cf:zz", "end"], "end", -1).slice(0, 3).join() === "end,cf:zz,start");
-  check("hidden columns reorder among themselves", list(["start"], hidden) === "start,(end),(duration),(progress),(assignee),(tags),(status),(cf:n1)");
+  check("hidden columns reorder among themselves", list(["start"], hidden) === "start,(end),(duration),(progress),(assignee),(tags),(status),(deviation),(cf:n1)");
 }
 
 // the manual order, and disabled tasks last
