@@ -1,5 +1,7 @@
 // draws a work plan (laid out by workplan.ts) as a PowerPoint deck: a 16:9 slide per page, right to left, Arial. Dark text on light tints
 // with outlines a shade darker, so it reads in greyscale print as well as projected
+import { baselineCaption, reportTables, type ActualReport, type Outcome } from "./actual";
+import { fitText, textEm } from "./workplan";
 import PptxGenJS from "pptxgenjs";
 import { MARK, SLIDE, WP_TEXT, type Bar, type Box, type LegendKind, type Look, type Side, type WorkPlan } from "./workplan";
 
@@ -64,15 +66,21 @@ function besideText(s: Slide, l: Side, muted: boolean): void {
   s.addText(l.text, { ...at(l), ...font(l.text), fill: { color: WHITE }, fontSize: l.size, color: muted ? MUTED : INK, align: l.align, valign: "middle", margin: 0 });
 }
 
+function outcomeStyle(outcome:Outcome|undefined, color:string, look:Look) {
+  const s = style(outcome==="onTime" || outcome==="late" ? "done" : look,color);
+  if(outcome==="dropped") return {fill:WHITE,ink:MUTED,line:{color:"89949f",width:1,dashType:"sysDot"} as Line};
+  if(outcome==="late" || outcome==="carried") return {...s,line:RISK_LINE};
+  return s;
+}
 function drawBar(s: Slide, b: Bar): void {
-  const st = style(b.look, b.color);
+  const st = outcomeStyle(b.outcome,b.color,b.look);
   s.addText(b.text, {
     ...at(b),
     ...font(b.text),
     shape: "roundRect",
     rectRadius: radius(b),
     fill: { color: st.fill },
-    line: b.risk ? RISK_LINE : st.line,
+    line: !b.outcome && b.risk ? RISK_LINE : st.line,
     fontSize: b.size,
     color: st.ink,
     italic: b.look === "unavailable",
@@ -89,11 +97,13 @@ function drawBar(s: Slide, b: Bar): void {
 }
 
 // the plan as a .pptx file's bytes; the caller saves them
-export async function workPlanPptx(plan: WorkPlan): Promise<ArrayBuffer> {
+export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promise<ArrayBuffer> {
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
   pptx.rtlMode = true;
   pptx.title = `${plan.title.text} · ${plan.subtitle.text}`;
+  const tables = report && reportTables(report);
+  if (report && tables) layTable(pptx, "ביצוע מול תכנון · סיכום", baselineCaption(report), tables.summary, tables.summary[0].map((_,i)=>i===0?2.5:10/(tables.summary[0].length-1)));
   plan.pages.forEach((page, i) => {
     const s = pptx.addSlide();
     s.addText(plan.title.text, { ...at(plan.title), ...font(plan.title.text), fontSize: plan.title.size, bold: true, color: INK, align: "right", valign: "top", margin: 0 });
@@ -124,11 +134,62 @@ export async function workPlanPptx(plan: WorkPlan): Promise<ArrayBuffer> {
       s.addText(r.label.text, { ...at(r.label), ...font(r.label.text), shape: "roundRect", rectRadius: radius(r.label), fill: { color: DARK }, fontSize: r.label.size, bold: true, color: WHITE, align: "center", valign: "middle", margin: 0 });
       for (const b of r.bars) drawBar(s, b);
       for (const m of r.milestones) {
-        s.addShape("diamond", { ...at(m), fill: { color: m.done ? mix(m.color, "#ffffff", 0.45) : mix(m.color, "#000000", 0.3) }, line: m.risk ? RISK_LINE : { color: WHITE, width: 0.75 } });
+        const appearance=outcomeStyle(m.outcome,m.color,m.done?"done":"plain");
+        s.addShape("diamond", { ...at(m), fill: { color: m.outcome ? appearance.fill : m.done ? mix(m.color, "#ffffff", 0.45) : mix(m.color, "#000000", 0.3) }, line: m.outcome ? appearance.line : m.risk ? RISK_LINE : { color: WHITE, width: 0.75 } });
         besideText(s, m.beside, m.done);
       }
     });
     if (plan.pages.length > 1) s.addText(`${i + 1}/${plan.pages.length}`, { x: 0.3, y: SLIDE.h - 0.45, w: 0.6, h: 0.2, ...font(""), fontSize: 9, color: MUTED, align: "left", valign: "bottom", margin: 0 });
   });
+  if (report && tables) layTable(pptx,"ביצוע מול תכנון · סטיות",report.period.label,tables.deviations,[2.35,1.65,1.35,1.55,1.0,1.7,2.9]);
   return (await pptx.write({ outputType: "arraybuffer", compression: true })) as ArrayBuffer;
+}
+
+// Each physical cell is fitted before it is sent to PowerPoint. Long reasons continue on another
+// slide rather than losing their last words; the first logical column is physically on the right.
+function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][], widths:number[]):void {
+  const left=(SLIDE.w-widths.reduce((sum,v)=>sum+v,0))/2, top=1.19, lineH=0.23;
+  const point=11;
+  function wrap(text:string, width:number):string[] {
+    const limit=(width-0.18)*72/point;
+    const lines:string[]=[]; let line="";
+    for (const word of text.trim().split(/\s+/)) {
+      const next=line ? line+" "+word : word;
+      if(line && textEm(next)>limit){lines.push(line);line="";}
+      if (textEm(word)>limit) {
+        for(const c of word){if(line && textEm(line+c)>limit){lines.push(line);line="";}line+=c;}
+      } else line=line?line+" "+word:word;
+    }
+    lines.push(line); return lines;
+  }
+  let slide:Slide,y:number;
+  function addRow(cells:string[][], height:number, header:boolean) {
+    const values:PptxGenJS.TableCell[]=cells.map((lines,i)=>{
+      const value=lines.join("\n");
+      const fitted=fitText(lines.reduce((a,b)=>textEm(a)>textEm(b)?a:b,""),widths[i]-0.16,height,header?12:point,false,header);
+      return {text:value,options:{fontFace:"Arial",fontSize:Math.min(header?12:point,fitted.size),bold:header,
+        align:"right",valign:"middle",color:header?WHITE:INK,fill:{color:header?DARK:WHITE},rtlMode:font(value).rtlMode}};
+    });
+    slide.addTable([values.reverse()],{x:left,y,w:widths.reduce((s,v)=>s+v,0),h:height,
+      colW:[...widths].reverse(),rowH:height,margin:0.055,border:{color:GRID,pt:0.6},autoPage:false});
+    y+=height;
+  }
+  function page(){
+    slide=pptx.addSlide();y=top;
+    slide.addText(title,{...font(title),x:0.35,y:0.23,w:12.6,h:0.48,fontSize:24,bold:true,align:"right",color:INK,margin:0});
+    slide.addText(caption,{...font(caption),x:0.35,y:0.77,w:12.6,h:0.27,fontSize:12,align:"right",color:MUTED,margin:0});
+    addRow(rows[0].map((c,i)=>wrap(c,widths[i])),0.52,true);
+  }
+  page();
+  for(const row of rows.slice(1)){
+    const cells=row.map((v,i)=>wrap(v,widths[i])), n=Math.max(...cells.map(c=>c.length));
+    let offset=0;
+    while(offset<n){
+      let room=Math.floor((7.13-y!-0.15)/lineH);
+      if(room<1 || (offset===0 && n<=20 && n>room)){page();room=Math.floor((7.13-y!-0.15)/lineH);}
+      const lines=Math.min(room,n-offset);
+      addRow(cells.map(c=>c.slice(offset,offset+lines)),Math.max(0.39,lines*lineH+0.15),false);
+      offset+=lines;
+    }
+  }
 }

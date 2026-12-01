@@ -241,9 +241,10 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
   const rawAfter = new Map<string, string[]>(); // raw after entries
   const rawInterrupts = new Map<string, string[]>(); // raw interrupts entries
   const rawParent = new Map<string, string>(); // raw parent link
-  const tasks: Task[] = files.map((file) => {
+  const tasks: Task[] = files.flatMap<Task>((file) => {
     const cache = app.metadataCache.getFileCache(file);
     const fm = cache?.frontmatter ?? {};
+    if (fm.kind === "task-gantt/actual") return [];
     // merge frontmatter + inline tags, strip #, dedupe
     const tags = cache ? [...new Set((getAllTags(cache) ?? []).map((x) => x.replace(/^#/, "")))] : [];
     // folder chain relative to the scope (without filename)

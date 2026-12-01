@@ -54,6 +54,7 @@ export default class GanttPlugin extends Plugin {
       return !!view;
     } });
     boardCommand("status-report", `${t().reportTitle}…`, (view) => view.openReport());
+    boardCommand("export-plan-actual", "Export plan vs actual (PPTX)…", view => void view.exportActual());
     boardCommand("export-work-plan", t().workPlanExport, (view) => view.exportWorkPlan());
     boardCommand("export-png", t().exportPng, (view) => void view.exportPng());
     boardCommand("reload-board", t().reloadAria, (view) => void view.refresh());

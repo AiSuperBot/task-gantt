@@ -67,7 +67,7 @@ Phase 1 → Redo (1-5) → Phase 2 (column registry → custom fields) → multi
 | A | Multi-select & bulk edit | Shift/Ctrl-click rows; bulk status, assignee, date shift and tags via `mutate` with many paths |
 | B | FS auto-scheduling + critical path | FS push and the Duration column are done (issue #4: `src/schedule.ts`, push-only, on by default, workday-based). Still to do: highlight the critical path, building on the existing violation check |
 | B | Workload view by assignee | A per-assignee heatmap of daily task counts, drawn from existing assignee data |
-| B | Baseline | Save the planned dates in frontmatter and draw them as a faint bar under the current one; pairs with the progress line |
+| B | Baseline (partly delivered) | Work-plan exports save dated snapshots. Plan-vs-actual exports compare the snapshot with the board. A faint comparison bar on the interactive timeline remains open. |
 | B | Obsidian Bases view | Offer the Gantt as a Bases custom view, removing the cross-folder limitation in the README. Requires raising `minAppVersion` to 1.10+ |
 | C | New task from a template | Per-folder template note; plays well with Templater (**done**: one **Template for new tasks** setting; new note tasks start as a copy of it. Per-folder templates are not done) |
 | C | Non-working days | Shade on the timeline; optionally exclude from duration math (**done**: duration math skips the non-working days from settings; Day and Week views shade them) |

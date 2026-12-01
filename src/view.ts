@@ -77,7 +77,7 @@ import { BoardContext, Move, MutateResult, StatusChange } from "./board";
 import { CellColumn, ColumnDef, allColumns, columnList, columnWidth, disabledLast, manualComparator, moveColumn, paintProgress, progressPct, statusKind, statusMark, taskComparator, toggleColumn, visibleColumns } from "./columns";
 import { boardColumns, boardWhen, byPerson, isSprint, reportSections } from "./lanes";
 import type { AiBoard, Edit, Fields } from "./ai";
-import { planTask, snapshotText } from "./actual";
+import { compare, factsNote, buildActualPlan, readSnapshot, type Snapshot, planTask, snapshotText } from "./actual";
 import { buildWorkPlan, planPeriods, PlanPeriod } from "./workplan";
 
 const ROW_H = 30; // shared row height
@@ -1334,6 +1334,37 @@ export class GanttView extends ItemView {
     })()).open();
   }
 
+  async exportActual(): Promise<void> {
+    const choices: {snapshot: Snapshot|null; path?:string; period: PlanPeriod; label:string}[] = [];
+    const folder=this.folder;
+    for(const file of this.app.vault.getFiles().filter(f=>f.path.toLowerCase().endsWith(".plan.json"))) {
+      try {
+        const shot=readSnapshot(await this.app.vault.cachedRead(file));
+        if(shot && shot.folder===folder) choices.push({snapshot:shot,path:file.path,period:shot.period,label:[shot.period.label,shot.board,shot.exported,file.path].join(" · ")});
+      } catch (e) { console.warn("Unreadable snapshot",file.path,e); }
+    }
+    choices.sort((a,b)=>b.snapshot!.exported.localeCompare(a.snapshot!.exported));
+    for(const period of planPeriods(this.today(),-1)) choices.push({snapshot:null,period,label:period.label+" · ללא תמונת תוכנית"});
+    new PickModal(this.app,choices,c=>c.label,"Choose a plan to compare",choice=>void (async()=>{
+      try {
+        if(this.folder!==folder) throw Error("The board changed.");
+        await this.fresh();
+        const s=this.plugin.settings, today=this.today(), board=folder.split("/").pop() || tr().vaultRoot;
+        const folderColors=[...new Set(this.tasks.map(t=>t.groups[0]).filter(Boolean))].map(name=>({name,color:this.folderColor(name)}));
+        const settings={...s,folderColors};
+        const report=compare(choice.snapshot,this.tasks.filter(t=>!this.disabled.has(t.path)),{period:choice.period,today,settings,board,snapshotPath:choice.path});
+        const plan=buildActualPlan(report,settings,today);
+        const path=await this.app.fileManager.getAvailablePathForAttachment((board+" ביצוע מול תכנון "+choice.period.start+".pptx").replace(/[\\/:*?"<>|]/g,"-"),"/");
+        const {workPlanPptx}=await import("./workplan-pptx");
+        const deck=await this.app.vault.createBinary(path,await workPlanPptx(plan,report));
+        try { await this.createSibling(deck.path,".md",factsNote(report)); }
+        catch(error){console.error(error);new Notice("The deck was saved but its facts note could not be written.");}
+        const open=(this.app as unknown as {openWithDefaultApp?:(p:string)=>void}).openWithDefaultApp;
+        this.buttonNotice(tr().exportDone(deck.path),tr().exportOpen,()=>open?.call(this.app,deck.path),8000);
+      } catch(error){console.error(error);new Notice("Could not export plan vs actual.");}
+    })()).open();
+  }
+
   private async createSibling(deck: string, suffix: string, text: string): Promise<TFile> {
     const base = deck.replace(/\.pptx$/i,"");
     for (let i=0; ; i++) {
@@ -2097,6 +2128,7 @@ export class GanttView extends ItemView {
     menu.addItem((i) => i.setTitle(`${tr().reportTitle}…`).setIcon("clipboard-list").onClick(() => this.openReport()));
     menu.addItem((i) => i.setTitle(tr().aiOpen).setIcon("sparkles").onClick(() => void this.plugin.openAi()));
     menu.addItem((i) => i.setTitle(tr().workPlanExport).setIcon("presentation").onClick(() => this.exportWorkPlan()));
+    menu.addItem(i => i.setTitle("Export plan vs actual (PPTX)…").setIcon("presentation").onClick(() => void this.exportActual()));
     menu.addItem((i) => i.setTitle(tr().exportPng).setIcon("image-down").onClick(() => void this.exportPng()));
     menu.addItem((i) => i.setTitle(tr().reloadAria).setIcon("refresh-cw").onClick(() => void this.refresh()));
     super.onPaneMenu(menu, source);

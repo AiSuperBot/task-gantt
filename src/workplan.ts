@@ -1,6 +1,7 @@
 // the work plan (תוכנית עבודה): everyone's work over a quarter or a half on 16:9 slides, time running from the right (the period's start) to
 // the left, readable printed in greyscale or projected. The pure part: which tasks, which row and lane, and where every box goes (inches on
 // PowerPoint's 13.33 × 7.5 widescreen slide); workplan-pptx.ts only draws it
+import { outcomes, symbols, type Outcome } from "./actual";
 import type { Task } from "./types";
 import type { GanttSettings } from "./settings";
 import { anchorEnd, anchorStart, statusGroupOf } from "./model";
@@ -58,7 +59,7 @@ export interface PlanPeriod {
 }
 
 // this and the next calendar quarter, this and the next half
-export function planPeriods(today: number): PlanPeriod[] {
+export function planPeriods(today: number, offset = 0): PlanPeriod[] {
   const d = new Date(today * DAY_MS);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
@@ -68,11 +69,11 @@ export function planPeriods(today: number): PlanPeriod[] {
     return {
       start: dayToStr(first / DAY_MS),
       end: dayToStr(Date.UTC(y, (k + 1) * months, 0) / DAY_MS),
-      label: `${word} ${((k * months) % 12) / months + 1} · ${new Date(first).getUTCFullYear()}`,
+      label: `${word} ${new Date(first).getUTCMonth() / months + 1} · ${new Date(first).getUTCFullYear()}`,
     };
   };
-  const q = Math.floor(m / 3);
-  const h = Math.floor(m / 6);
+  const q = Math.floor(m / 3) + offset;
+  const h = Math.floor(m / 6) + offset;
   return [block(3, q, WP_TEXT.quarter), block(3, q + 1, WP_TEXT.quarter), block(6, h, WP_TEXT.half), block(6, h + 1, WP_TEXT.half)];
 }
 
@@ -171,6 +172,7 @@ export interface Label extends Box {
 // a name beside its milestone or box, aligned towards it
 export type Side = Label & { align: "left" | "right" };
 export interface Bar extends Label {
+  outcome?: Outcome;
   path: string;
   color: string; // the category's colour (#rrggbb; grey without one)
   look: Look;
@@ -183,6 +185,7 @@ export interface Bar extends Label {
   beside?: Side; // its name, when the box is too narrow for it (text is then "")
 }
 export interface Milestone extends Box {
+  outcome?: Outcome;
   path: string;
   color: string;
   risk: boolean;
@@ -218,6 +221,7 @@ export interface WorkPlan {
 }
 
 export interface WorkPlanInput {
+  marks?: Map<string,Outcome>;
   tasks: Task[]; // the board's tasks; what's left out is decided here
   settings: Pick<GanttSettings, "statuses" | "tagColors" | "folderColors">;
   period: PlanPeriod;
@@ -255,7 +259,7 @@ interface Placed {
 
 // lay the plan out. Tasks: not sprint notes, cancelled or undated, and overlapping the period (cut at its edges). One row per person by
 // name, a shared task in each of theirs, then those with nobody; inside a row, boxes stack into lanes so none overlap
-export function buildWorkPlan({ tasks, settings, period, board, today }: WorkPlanInput): WorkPlan {
+export function buildWorkPlan({ tasks, settings, period, board, today, marks }: WorkPlanInput): WorkPlan {
   const s = dayIndex(period.start);
   const n = dayIndex(period.end) - s + 1;
   const dayW = TL_W / n;
@@ -273,7 +277,8 @@ export function buildWorkPlan({ tasks, settings, period, board, today }: WorkPla
     const routine = tagged(t, "שוטף", "routine");
     const unavailable = tagged(t, "אי-זמינות", "unavailable");
     const external = tagged(t, "חיצוני", "external");
-    const name = (done ? "✓ " : "") + t.name;
+    const outcome = marks?.get(t.path);
+    const name = (outcome ? symbols[outcome] + " " : done ? "✓ " : "") + t.name;
     const [clipStart, clipEnd] = [a < 0, b >= n];
     const padL = MARK.pad + (clipEnd ? MARK.clip : 0);
     const padR = MARK.pad + (clipStart ? MARK.clip : 0) + (external ? MARK.icon : 0);
@@ -391,13 +396,13 @@ export function buildWorkPlan({ tasks, settings, period, board, today }: WorkPla
         if (it.t.milestone) {
           const d = Math.min(DIAMOND, bh);
           const cx = xAt(it.a + 0.5);
-          row.milestones.push({ path: it.t.path, color, risk: it.risk, done: it.done, x: cx - d / 2, y: top + (bh - d) / 2, w: d, h: d, beside: beside! });
+          row.milestones.push({ outcome: marks?.get(it.t.path), path: it.t.path, color, risk: it.risk, done: it.done, x: cx - d / 2, y: top + (bh - d) / 2, w: d, h: d, beside: beside! });
           continue;
         }
         const x0 = left + (it.clipEnd ? 0 : GAP);
         const x1 = right - (it.clipStart ? 0 : GAP);
         const fit = beside ? { text: "", size: MIN_PT } : fitText(it.name, x1 - x0 - it.padL - it.padR, bh - 0.02, BAR_PT, true);
-        row.bars.push({ path: it.t.path, color, look: it.look, risk: it.risk, external: it.external, clipStart: it.clipStart, clipEnd: it.clipEnd, padL: it.padL, padR: it.padR, x: x0, y: top, w: x1 - x0, h: bh, ...fit, beside });
+        row.bars.push({ outcome: marks?.get(it.t.path), path: it.t.path, color, look: it.look, risk: it.risk, external: it.external, clipStart: it.clipStart, clipEnd: it.clipEnd, padL: it.padL, padR: it.padR, x: x0, y: top, w: x1 - x0, h: bh, ...fit, beside });
       }
       y += h;
       return row;
@@ -427,10 +432,10 @@ export function buildWorkPlan({ tasks, settings, period, board, today }: WorkPla
   ];
 
   return {
-    title: { x: SLIDE.w - M - TITLE_W, y: M - 0.06, w: TITLE_W, h: 0.5, ...fitText(WP_TEXT.title, TITLE_W, 0.5, 26, false, true) },
+    title: { x: SLIDE.w - M - TITLE_W, y: M - 0.06, w: TITLE_W, h: 0.5, ...fitText(marks ? "ביצוע מול תכנון" : WP_TEXT.title, TITLE_W, 0.5, 26, false, true) },
     subtitle: { x: SLIDE.w - M - TITLE_W, y: 0.68, w: TITLE_W, h: 0.28, ...fitText(board ? `${period.label} · ${board}` : period.label, TITLE_W, 0.28, 13) },
     tasks: items.map(it => it.t),
-    legend: flowLegend(entries),
+    legend: flowLegend(marks ? [...new Set(marks.values())].map(outcome=>({kind:"category" as const,text:symbols[outcome]+" "+outcomes[outcome],color:outcome==="late"||outcome==="carried"?"#da6c6c":"#94a3b8"})) : entries),
     hebMonths: months(heb, HEB, 11),
     months: gregMonths,
     grid: gregMonths.slice(1).map((m) => m.x + m.w + 0.02),

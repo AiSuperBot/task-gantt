@@ -257,6 +257,16 @@ Export also saves a sibling `.plan.json` file with the exact tasks drawn, their 
 
 Too many rows for one slide go on over more slides, each with the title, legend and months. The file goes wherever your vault keeps attachments, named after the board and the period's first month (*Team 2026-10.pptx*), and a notice offers to open it. It is made on this computer; nothing is sent anywhere.
 
+### Plan vs actual
+
+Open the board’s **⋯ → Export plan vs actual (PPTX)…**. Choose a saved plan from this board. The newest export appears first. For a quarter or half without a saved plan, choose the period marked *ללא תמונת תוכנית*. That report uses today’s dates and assignments on the board. It cannot measure changes to the original dates or identify work added since planning.
+
+PowerPoint opens with a summary per owner. A shared task appears for each owner and counts once in the total. The on-time percentage is on time ÷ (on time + late + carried over). A dash means the denominator is zero. The Gantt keeps the saved dates and marks outcomes. Added work appears at its current dates. The closing table gives the old and new dates, working days of slip, outcome and recorded reason. Enter a missing reason in the task and export again.
+
+Dates follow the board’s working week. A finish on the first day off after the deadline is on time. For a completed task with no recorded completion date the report uses the current due date and flags the estimate. A task finished after the period, still open after the period, or rescheduled beyond the period carries over. A cancelled or unmatched planned task is dropped. The comparison first matches exact paths, then unique names within the original project, then unique names across the board. Routine work, unavailability and sprint notes are excluded.
+
+A Markdown file beside the deck contains both tables, source paths, flags and added work. Its `kind: task-gantt/actual` keeps it off the board. Give this file to the local `/bmt` command for the narrative.
+
 ## Creating tasks
 
 Press **＋ New task** to create a dated note in the current folder and rename it immediately. To start every new note task with the same headings, point **Settings → Task Gantt → Template for new tasks** at a note (keep it outside the boards' folders, or it shows up as a task); new note tasks start as a copy of it, frontmatter included, and the board then sets their status and dates. A template that lets someone pick a task up without asking can be as small as:

@@ -69,3 +69,5 @@ Obsidian's native tags (frontmatter `tags:` + body `#tag`). Multi-valued; used b
 _Avoid_: Label, Category, Keyword
 
 **Deviation reason** — the explanation the team records when a task slips. **Plan snapshot** — the dated tasks saved alongside an exported work plan.
+
+**Outcome** — where a task ended up relative to a plan for a quarter or half: on time, late, carried over, dropped, still open or added during the period. The export uses the board’s workweek to count slips.
