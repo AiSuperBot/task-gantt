@@ -120,6 +120,7 @@ interface Strings {
   cardsShort: (d: number, t: number) => string;
   allCards: (n: number) => string;
   cardStale: string; // the board changed since the panel drew it and the card isn't there
+  stepDoneByLane: (lane: string) => string; // a step that counts as done because it sits in the Done lane, though unticked on the board
   setCardViewName: string;
   setCardViewDesc: string;
   setCardViewList: string;
@@ -893,6 +894,7 @@ const STRINGS: Strings = {
   cardsShort: (d, t) => `${d}/${t} steps`,
   allCards: (n) => `All ${n} steps`,
   cardStale: "The board changed, so it was read again. Check the step once more.",
+  stepDoneByLane: (lane) => `Done: it is in ${lane}. Untick to reopen it.`,
   setCardViewName: "Kanban cards in the details panel",
   setCardViewDesc: "Checking a card there writes it to the Kanban note.",
   setCardViewList: "Checklist by lane",
@@ -904,7 +906,7 @@ const STRINGS: Strings = {
   nowStep: (n) => `Current step: ${n}`,
   excResume: "Resume",
   boardCue: "Steps",
-  stepsAllDone: "All steps ticked",
+  stepsAllDone: "All steps done",
   markAs: (s) => `Mark as ${s}`,
   statusBySteps: (s) => `Its steps have started, so it stays ${s}.`,
   attStuck: (steps, n) => `${n === 1 ? "Blocked step" : `${n} blocked steps`}${steps ? `: ${steps}` : ""}`,

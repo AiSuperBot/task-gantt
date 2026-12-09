@@ -14,6 +14,7 @@ import { boardData, factsText } from "./ai";
 import { saveFacts, validFactsPath } from "./fact-file";
 import { todayIndex } from "./timeline";
 import { AiView, VIEW_TYPE_AI } from "./ai-view";
+import { settleKanbanSaves } from "./kanban-steps";
 
 export default class GanttPlugin extends Plugin {
   settings!: GanttSettings;
@@ -29,6 +30,18 @@ export default class GanttPlugin extends Plugin {
 
     this.registerView(VIEW_TYPE_GANTT, (leaf) => new GanttView(leaf, this));
     this.registerView(VIEW_TYPE_AI, (leaf) => new AiView(leaf, this));
+    // a tick or drag on a Kanban board finishes a step as one action (moved to Done, or back); a read-only room's board is left alone
+    const rooms = () => (this.app as unknown as { plugins?: { plugins?: Record<string, { canWrite?: (path: string) => boolean | null }> } }).plugins?.plugins?.["vault-rooms"];
+    const kanban = settleKanbanSaves(this.app, () => this.settings, (path) => rooms()?.canWrite?.(path) !== false);
+    this.register(kanban.unwrap);
+    // a board opened just now gets its Kanban state a moment after the event, so look again shortly after
+    const wrapSoon = () => {
+      kanban.wrap();
+      window.setTimeout(kanban.wrap, 300);
+    };
+    this.app.workspace.onLayoutReady(wrapSoon);
+    this.registerEvent(this.app.workspace.on("layout-change", wrapSoon));
+    this.registerEvent(this.app.workspace.on("file-open", wrapSoon));
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf?.view instanceof GanttView) { this.recentBoard = leaf.view; this.scheduleFacts(); }
     }));

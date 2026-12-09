@@ -41,6 +41,11 @@ check("kanbanLanes: every bullet is a card", lanesOf(["## Todo", "- idea", "+ [x
 const archived = ["## Doing", "- [ ] a", "- [ ] b", "## Done", "- [x] c", "", "***", "", "## Archive", "", "- [x] old 1", "- [x] old 2"].join("\n");
 check("kanbanLanes: the archive isn't counted", lanesOf(archived) === "Doing:a+b | Done:c✓");
 check("kanbanLanes: the same count without the text", kanbanLanes(fakeCache(archived)[0]).flatMap((l) => l.cards).length === 3);
+// with the statuses, a step in a lane named like a Completed status is done even unticked (dragged there on a board without Kanban's mark)
+const KSTAT = [{ id: "todo", label: "To do", group: "active" }, { id: "done", label: "Done", group: "completed" }];
+const byLane = kanbanLanes(...fakeCache(["## To do", "- [ ] a", "## Done", "- [ ] b", "- [x] c"].join("\n")), KSTAT);
+check("kanbanLanes: a step in the Done lane is done, ticked or not; its tick is kept apart", byLane[1].done === true && byLane[1].cards.every((c) => c.done) && byLane[1].cards[0].ticked === false && byLane[0].cards[0].done === false);
+check("kanbanLanes: without the statuses a tick alone counts, as before", kanbanLanes(...fakeCache(["## Done", "- [ ] b"].join("\n")))[0].cards[0].done === false);
 
 // ticking a card from the panel: that line only, and only while it's the same card
 const board = ["## Doing", "- [ ] a [[x|y]]", "- b", "## Done", "- [x] c\r"].join("\n");
@@ -77,6 +82,14 @@ check("seeSteps: the first sight of a board is a baseline, not news", first.sig 
 const moved = seeSteps(first, [C("a", false)], "2026-12-03", "2026-11-03", "s2");
 check("seeSteps: a changed board is news today; an unchanged one keeps its day", moved.changed === "2026-12-03" && seeSteps(moved, [C("a", false)], "2026-12-07", "2026-11-07", "s2").changed === "2026-12-03");
 check("seeSteps: a board kept before its steps were fingerprinted only sets the baseline", seeSteps(base, [C("a", true)], "2026-12-07", "2026-11-07", "s3").changed === undefined);
+// an upgrade or a setting is never work done: a record from before `since` was kept, or a change of which lane counts as done, dates nothing
+const before = { done: ["a"], on: {} };
+const upgraded = seeSteps(before, [C("a", true), C("b", true)], "2026-12-10", "2026-11-10", "s", "Done");
+check("seeSteps: the first look after an upgrade dates nothing and starts counting today", upgraded.on.b === undefined && upgraded.since === "2026-12-10" && upgraded.done.join() === "a,b");
+const regrouped = seeSteps(upgraded, [C("a", true), C("b", true), C("c", true)], "2026-12-11", "2026-11-11", "s", "Done|Shipped");
+check("seeSteps: another lane counting as done dates nothing; the first day stays", regrouped.on.c === undefined && regrouped.since === "2026-12-10");
+check("seeSteps: after that, a step done is dated again", seeSteps(regrouped, [C("a", true), C("b", true), C("c", true), C("d", true)], "2026-12-12", "2026-11-12", "s", "Done|Shipped").on.d === "2026-12-12");
+check("stepsSig: a step done only by its lane reads as unticked (a setting changes no step)", stepsSig([{ title: "Done", cards: [{ text: "b", done: true, ticked: false }] }]) === stepsSig([{ title: "Done", cards: [{ text: "b", done: false }] }]));
 check("cardDoneOn: reads the ✅ date", cardDoneOn("Connection pool ✅ 2026-11-14") === "2026-11-14" && cardDoneOn("Connection pool") === undefined);
 check("cardLabel: hides the ✅ date", cardLabel("[[Connection pool|מאגר חיבורים]] ✅ 2026-11-14") === "מאגר חיבורים");
 

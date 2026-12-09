@@ -32,7 +32,6 @@ import {
   kanbanStep,
   stepSigns,
   cardLabel,
-  setCardDone,
   cardDoneOn,
   seeSteps,
   stepsSig,
@@ -51,6 +50,7 @@ import {
   writeStatusLine,
 } from "./model";
 import { autoStatusChanges, autoStatusTargets, keptBySteps, renameAutoStatusId, cascadeDates, depViolated, endForDuration, isWorkday, keepDurationOnStartChange, offDayGradient, parseDuration, prevWorkday, scheduleOptions, successorClosure, taskDuration, weekStart, workdaysBetween, wouldLoop } from "./schedule";
+import { stepAction } from "./steps";
 import {
   DateRange,
   computeRange,
@@ -4496,22 +4496,23 @@ export class GanttView extends ItemView {
       // right after a write the parse may still be the old one, so reuse only when the parse is the same too
       const meta = this.app.metadataCache.getFileCache(file);
       if (had && had.mtime === file.stat.mtime && had.meta === meta && had.started === key) return void steps.set(t.path, had);
-      const lanes = kanbanLanes(meta, await this.app.vault.cachedRead(file));
+      const lanes = kanbanLanes(meta, await this.app.vault.cachedRead(file), statuses);
       const step = kanbanStep(lanes, statuses, started);
       read.set(t.path, lanes);
       // the steps held up (in a lane named like a blocked status) by name: the card and the report say which
       const stuck = stepSigns(lanes, statuses, notStarted).stuck.map((c) => cardLabel(c.text));
       steps.set(t.path, { mtime: file.stat.mtime, meta, started: key, step, stuck, done: [], changed: had?.changed });
     }));
-    // when each step was done (for "done since last time"): its ✅ date when the card has one, else the day this computer first saw it ticked.
-    // A tick counts wherever it was made (Kanban, the detail panel, another computer), and nothing is written into the notes
+    // when each step was done (for "done since last time"): its ✅ date when the card has one, else the day this computer first saw it done.
+    // A step counts wherever it was done (Kanban, the detail panel, another computer), and nothing is written into the notes
     if (read.size) {
       const seen = (this.app.loadLocalStorage(STEPS_KEY) as Record<string, StepsSeen> | null) ?? {};
       for (const p of Object.keys(seen)) if (!this.app.vault.getAbstractFileByPath(p)) delete seen[p]; // boards deleted or renamed are forgotten
       const today = this.today();
       for (const [path, lanes] of read) {
         const cards = lanes.flatMap((l) => l.cards);
-        const { on, changed } = (seen[path] = seeSteps(seen[path], cards, dayToStr(today), dayToStr(today - 30), stepsSig(lanes)));
+        const doneLanes = lanes.filter((l) => l.done).map((l) => l.title).join("|");
+        const { on, changed } = (seen[path] = seeSteps(seen[path], cards, dayToStr(today), dayToStr(today - 30), stepsSig(lanes), doneLanes));
         steps.get(path)!.changed = changed;
         steps.get(path)!.done = cards.flatMap((c) => {
           const card = cardLabel(c.text);
@@ -5310,7 +5311,7 @@ export class GanttView extends ItemView {
       const ex = execHost.createDiv({ cls: "ogantt-exec" });
       if (t.cards) ex.createDiv({ text: tr().cardsChecked(t.cards.done, t.cards.total) });
       const { statuses, autoStatus } = this.plugin.settings;
-      const lanes = kanbanLanes(this.app.metadataCache.getFileCache(file), text);
+      const lanes = kanbanLanes(this.app.metadataCache.getFileCache(file), text, statuses);
       const step = kanbanStep(lanes, statuses, autoStatusTargets(statuses, autoStatus).started);
       if (step.card) ex.createDiv({ cls: "ogantt-exec-card", text: (step.now ? tr().nowStep : tr().nextStep)(isolate(withoutName(step.card, t.name))) });
       if (step.stage) ex.createDiv({ cls: "ogantt-exec-stage", text: tr().inLane(isolate(step.stage)) });
@@ -5321,9 +5322,15 @@ export class GanttView extends ItemView {
         const words = lanes.map((l) => l.title + " " + l.cards.map((c) => c.text).join(" ")).join(" ");
         const dir = (words.match(/[\p{Script=Hebrew}\p{Script=Arabic}]/gu)?.length ?? 0) * 2 > (words.match(/\p{L}/gu)?.length ?? 0) ? "rtl" : "ltr";
         let marked = false; // the current or next card is marked once
+        // ticking a step moves it to Done and unticking one there moves it back (steps.ts): one write, one undo, and the focus goes with it
         const tick = (c: KanbanLane["cards"][number], done: boolean) => void this.mutate(tr().undoEdit(t.name), [t.path], async () => {
           let stale = false;
-          await this.app.vault.process(file, (s) => setCardDone(s, c.line, c.text, done) ?? ((stale = true), s));
+          await this.app.vault.process(file, (s) => {
+            const r = stepAction(s, c.line, c.text, done, statuses, autoStatus);
+            if (!r) return (stale = true), s;
+            this.cardFocus = `${t.path}:${r.line}`;
+            return r.text;
+          });
           if (stale) {
             new Notice(tr().cardStale);
             void this.refresh();
@@ -5336,6 +5343,7 @@ export class GanttView extends ItemView {
             if (next) marked = true;
             // wrapped in a label, so a click on the text toggles it too
             const row = host.createEl("label", { cls: "ogantt-exec-item" + (c.done ? " is-done" : "") + (next ? " is-next" : "") });
+            if (c.done && c.ticked === false) row.setAttr("title", tr().stepDoneByLane(lane.title)); // done by its lane, unticked on the board
             const box = row.createEl("input", { type: "checkbox" });
             box.checked = c.done;
             box.onchange = () => { this.cardFocus = `${t.path}:${c.line}`; tick(c, box.checked); };

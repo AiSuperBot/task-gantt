@@ -283,7 +283,7 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
     const canvas = cv ? resolveLink(app, cv, file.path) : null;
     const kind: TaskKind = fm["kanban-plugin"] ? "kanban" : canvas?.extension === "canvas" ? "canvas" : "note";
     // a kanban's progress is the share of checked cards, counted by kanbanLanes, the same rule the detail panel's lanes use
-    const lanes = kind === "kanban" ? kanbanLanes(cache) : [];
+    const lanes = kind === "kanban" ? kanbanLanes(cache, "", settings.statuses) : [];
     const all = lanes.flatMap((l) => l.cards);
     const cards = all.length ? { done: all.filter((c) => c.done).length, total: all.length } : undefined;
     // its steps also say whether the work has started and whether one of them is held up. A Kanban task still in a not-started status whose
@@ -819,7 +819,9 @@ export function newStatus(statuses: StatusDef[], label: string): StatusDef {
 
 export interface KanbanLane {
   title: string;
-  cards: { text: string; done: boolean; line: number }[]; // line: the card's line in the note (0-based)
+  done?: boolean; // named like a Completed status: its cards count as done, ticked or not
+  // line: the card's line in the note (0-based); ticked: its checkbox (done also counts the lane)
+  cards: { text: string; done: boolean; ticked?: boolean; line: number }[];
 }
 
 // a kanban's current or next card and the lane (stage) it sits in. A lane named like a status (label or id) is read by that status (boards
@@ -841,7 +843,7 @@ export function kanbanStep(lanes: KanbanLane[], statuses: StatusDef[], startedId
 }
 
 // the status a lane is named like (its label or id, as on the boards this plugin creates)
-function laneStatus(statuses: StatusDef[], title: string): StatusDef | undefined {
+export function laneStatus(statuses: StatusDef[], title: string): StatusDef | undefined {
   return statuses.find((s) => [s.label, s.id].some((x) => x.trim().toLowerCase() === title.trim().toLowerCase()));
 }
 
@@ -885,20 +887,23 @@ export function cardProgress(done: number, total: number): number {
 
 // a kanban's lanes and cards, by the Kanban plugin's rule: each ## heading is a lane and the top-level list items under it are cards (with or
 // without a checkbox). Everything from the thematic break (***) on is the archive and doesn't count. Progress and the detail panel both use
-// this, so their numbers always agree. Pass the note's full text to get the card text too
-export function kanbanLanes(cache: CachedMetadata | null, text = ""): KanbanLane[] {
+// this, so their numbers always agree. Pass the note's full text to get the card text too. With the statuses, a card in a lane named like a
+// Completed status is done even unticked (dragged there on a board without Kanban's Complete mark), so a step in Done never reads as open
+export function kanbanLanes(cache: CachedMetadata | null, text = "", statuses: StatusDef[] = []): KanbanLane[] {
   const heads = (cache?.headings ?? []).filter((h) => h.level === 2);
   if (!heads.length) return [];
   const first = heads[0].position.start.line;
   const end = archiveLine(cache, first);
-  const lanes = heads.filter((h) => h.position.start.line < end).map((h) => ({ line: h.position.start.line, title: h.heading.trim(), cards: [] as KanbanLane["cards"] }));
+  const lanes = heads.filter((h) => h.position.start.line < end).map((h) => ({ line: h.position.start.line, title: h.heading.trim(), done: laneStatus(statuses, h.heading)?.group === "completed", cards: [] as KanbanLane["cards"] }));
   for (const li of cache?.listItems ?? []) {
     const line = li.position.start.line;
     if (li.parent >= 0 || line <= first || line >= end) continue;
     const raw = text.slice(li.position.start.offset, li.position.end.offset).split("\n")[0];
-    lanes.filter((l) => l.line < line).pop()?.cards.push({ text: raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").trim(), done: li.task !== undefined && li.task !== " ", line });
+    const lane = lanes.filter((l) => l.line < line).pop();
+    const ticked = li.task !== undefined && li.task !== " ";
+    lane?.cards.push({ text: raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").trim(), done: ticked || lane.done, ticked, line });
   }
-  return lanes.map(({ title, cards }) => ({ title, cards }));
+  return lanes.map(({ title, done, cards }) => ({ title, done, cards }));
 }
 
 // the line the board's archive starts at: the thematic break (***) after the first lane (Infinity without one)
@@ -916,36 +921,44 @@ export function kanbanArchived(cache: CachedMetadata | null): boolean {
 
 // the note's text with one card checked or unchecked; null when that line no longer holds the same card (the board changed after it was read).
 // A card without a checkbox gets one. A check adds nothing; an uncheck removes any "✅ date" (as the Tasks plugin, or 2.17.0 to 2.17.2, wrote it)
+const CARD_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+)(?:\[.\]\s+)?([^\n]*?)(\r?)$/;
 export function setCardDone(text: string, line: number, card: string, done: boolean): string | null {
   const lines = text.split("\n");
-  const m = /^(\s*(?:[-*+]|\d+[.)])\s+)(?:\[.\]\s+)?([^\n]*?)(\r?)$/.exec(lines[line] ?? "");
-  if (!m || m[2].trim() !== card) return null;
-  lines[line] = `${m[1]}[${done ? "x" : " "}] ${done ? m[2] : m[2].replace(new RegExp(DONE_ON.source, "g"), "")}${m[3]}`;
+  if (CARD_LINE.exec(lines[line] ?? "")?.[2].trim() !== card) return null;
+  lines[line] = tickLine(lines[line], done)!;
   return lines.join("\n");
+}
+// one card line ticked or not, by the rule above; null when the line isn't a card
+export function tickLine(line: string, done: boolean): string | null {
+  const m = CARD_LINE.exec(line);
+  return m && `${m[1]}[${done ? "x" : " "}] ${done ? m[2] : m[2].replace(new RegExp(DONE_ON.source, "g"), "")}${m[3]}`;
 }
 
 // the day this computer first saw each step ticked: compared with the ticked steps it saw before, newly ticked ones get `today` (a board seen for
 // the first time only sets the baseline). Unticking drops the date; a step gone from view (archived, deleted) keeps it until older than `keepFrom`
 // shortcut: cards with the same label share one date; key by line or block id if boards ever hold duplicate steps
 // It also keeps the board's steps as a fingerprint (`sig`, see stepsSig) and the day this computer first saw them change (`changed`): a step
-// added, edited, moved, ticked or removed is news on the task, as an update is on a plain note
-export type StepsSeen = { done: string[]; on: Record<string, string>; sig?: string; changed?: string };
-export function seeSteps(prev: StepsSeen | undefined, cards: { text: string; done: boolean }[], today: string, keepFrom: string, sig?: string): StepsSeen {
+// added, edited, moved, ticked or removed is news on the task, as an update is on a plain note. `since`: the first day this version saw the
+// board; `lanes`: the lanes that counted as done then. On a first look, after this version arrived, or when a renamed or regrouped status
+// changes which lane counts as done, what is done is the baseline and nothing gets today: an upgrade or a setting is never work done
+export type StepsSeen = { done: string[]; on: Record<string, string>; sig?: string; changed?: string; since?: string; lanes?: string };
+export function seeSteps(prev: StepsSeen | undefined, cards: { text: string; done: boolean }[], today: string, keepFrom: string, sig?: string, lanes = ""): StepsSeen {
   const done = cards.filter((c) => c.done).map((c) => cardLabel(c.text));
-  if (!prev) return { done, on: {}, sig };
+  if (!prev) return { done, on: {}, sig, since: today, lanes };
   const open = new Set(cards.filter((c) => !c.done).map((c) => cardLabel(c.text)));
   const was = new Set(prev.done);
   const on: Record<string, string> = {};
   for (const [card, day] of Object.entries(prev.on)) if (day >= keepFrom && !open.has(card)) on[card] = day;
-  for (const card of done) if (!was.has(card)) on[card] ??= today;
+  if (prev.since !== undefined && (prev.lanes ?? "") === lanes) for (const card of done) if (!was.has(card)) on[card] ??= today;
   // a board first fingerprinted now (seen before this was kept) only sets the baseline
   const changed = sig !== undefined && prev.sig !== undefined && prev.sig !== sig ? today : prev.changed;
-  return { done, on, sig: sig ?? prev.sig, changed };
+  return { done, on, sig: sig ?? prev.sig, changed, since: prev.since ?? today, lanes };
 }
 
-// a board's steps in a short fingerprint: each lane's name, then each step's tick and text as written (a step's date moved is news too)
+// a board's steps in a short fingerprint: each lane's name, then each step's tick and text as written (a step's date moved is news too).
+// The tick as written, not as counted: which lane counts as done is a setting, and a setting changes no step
 export function stepsSig(lanes: KanbanLane[]): string {
-  const s = lanes.map((l) => [l.title.trim(), ...l.cards.map((c) => `${c.done ? "x" : "-"} ${c.text.replace(/\s+/g, " ").trim()}`)].join("\n")).join("\n\n");
+  const s = lanes.map((l) => [l.title.trim(), ...l.cards.map((c) => `${(c.ticked ?? c.done) ? "x" : "-"} ${c.text.replace(/\s+/g, " ").trim()}`)].join("\n")).join("\n\n");
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return `${s.length.toString(36)}.${(h >>> 0).toString(36)}`;
