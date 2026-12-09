@@ -30,3 +30,5 @@ sample files/
 .mcp.json
 docs/agent-team.md
 /test/actual.mjs
+/test/report.mjs
+/test/insights.mjs

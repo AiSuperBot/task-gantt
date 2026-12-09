@@ -285,6 +285,11 @@ export default class GanttPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) leaf.view.rerender();
   }
 
+  // a change kept on this computer only (team lead tools): every open board reloads, reading what the change needs
+  redrawBoards(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) void leaf.view.refresh();
+  }
+
   // settings changed on another device (sync): reload them into open boards and the settings tab, so this window's old copy never overwrites them
   async onExternalSettingsChange(): Promise<void> {
     await this.loadSettings();

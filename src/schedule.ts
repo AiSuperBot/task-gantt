@@ -317,6 +317,13 @@ export function autoStatusTargets(statuses: StatusDef[], cfg: AutoStatusConfig):
   return { started, finished, notStarted: wanted.length ? wanted : firstActive ? [firstActive] : [] };
 }
 
+// a Kanban task whose steps have started reads as started, so giving it a not-started status would change nothing on screen: the started
+// status's label when such a pick is to be refused (so the reason can be said), else undefined
+export function keptBySteps(t: Task, id: string | undefined, statuses: StatusDef[], cfg: AutoStatusConfig): string | undefined {
+  const { started, notStarted } = autoStatusTargets(statuses, cfg);
+  return t.moved && id && notStarted.includes(id) ? statuses.find((s) => s.id === started)?.label ?? "" : undefined;
+}
+
 // the dates' fingerprint (the start and the due date written in the note); a due date copied from the start for drawing doesn't count
 function datesOf(t: Task): string {
   return `${t.start ?? ""}|${t.endFilled ? "" : t.end ?? ""}`;

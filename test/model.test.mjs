@@ -1,5 +1,5 @@
 // Tests for buildRows, milestone detection, and group span rollup
-import { bodyOf, withBody, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, setCardDone, withoutName, applyStatus, cardDoneOn, cardLabel, seeSteps } from "./model.mjs";
+import { bodyOf, withBody, isBare, lastStatus, addStatusLine, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, stepSigns, kanbanArchived, kanbanText, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, setCardDone, withoutName, applyStatus, extension, cardDoneOn, cardLabel, seeSteps, stepsSig } from "./model.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -67,12 +67,22 @@ check("seeSteps: unticking drops the date", seeSteps(next, [C("b", false)], "202
 check("seeSteps: an archived step keeps its date", seeSteps(next, [C("a", true)], "2026-11-20", "2026-10-21").on.b === "2026-11-19");
 check("seeSteps: old dates are let go", seeSteps(next, [C("a", true), C("b", true)], "2026-12-25", "2026-11-25").on.b === undefined);
 check("seeSteps: a step already dated keeps its first day", seeSteps(next, [C("a", true), C("b", true)], "2026-11-21", "2026-10-22").on.b === "2026-11-19");
+// any change to a board's steps is news on the task (its people update the steps, not a status line): the day it is first seen
+const L = (title, ...cards) => ({ title, cards: cards.map((c) => C(c.replace(/^x /, ""), c.startsWith("x "))) });
+const sig0 = stepsSig([L("To do", "a", "b"), L("Done")]);
+check("stepsSig: the same steps read the same, whatever the spacing; a step's date moved is a change", sig0 === stepsSig([L("To do ", "a ", " b"), L("Done")]) && sig0 !== stepsSig([L("To do", "a @{2026-12-10}", "b"), L("Done")]));
+check("stepsSig: a step added, edited, moved, ticked or removed changes it", [[L("To do", "a", "b", "c"), L("Done")], [L("To do", "a", "b2"), L("Done")], [L("To do", "a"), L("Done", "b")], [L("To do", "x a", "b"), L("Done")], [L("To do", "a"), L("Done")]].every((l) => stepsSig(l) !== sig0));
+const first = seeSteps(undefined, [C("a", false)], "2026-12-01", "2026-11-01", "s1");
+check("seeSteps: the first sight of a board is a baseline, not news", first.sig === "s1" && first.changed === undefined);
+const moved = seeSteps(first, [C("a", false)], "2026-12-03", "2026-11-03", "s2");
+check("seeSteps: a changed board is news today; an unchanged one keeps its day", moved.changed === "2026-12-03" && seeSteps(moved, [C("a", false)], "2026-12-07", "2026-11-07", "s2").changed === "2026-12-03");
+check("seeSteps: a board kept before its steps were fingerprinted only sets the baseline", seeSteps(base, [C("a", true)], "2026-12-07", "2026-11-07", "s3").changed === undefined);
 check("cardDoneOn: reads the ✅ date", cardDoneOn("Connection pool ✅ 2026-11-14") === "2026-11-14" && cardDoneOn("Connection pool") === undefined);
 check("cardLabel: hides the ✅ date", cardLabel("[[Connection pool|מאגר חיבורים]] ✅ 2026-11-14") === "מאגר חיבורים");
 
 // the status and its completion day (the day it entered the Completed group)
 const ST = [{ id: "todo", label: "To do", color: "#888", group: "active" }, { id: "done", label: "Done", color: "#0a0", group: "completed" }, { id: "shipped", label: "Shipped", color: "#0b0", group: "completed" }, { id: "blocked", label: "Blocked", color: "#e44", group: "deferred" }, { id: "waiting", label: "Waiting", color: "#e84", group: "deferred" }];
-const KEYS = { status: "status", completed: "completed", blocker: "blocker" };
+const KEYS = { status: "status", completed: "completed", blocker: "blocker", blockedSince: "blockedSince" };
 const fmAfter = (fm, id, today) => (applyStatus(fm, KEYS, ST, id, today), JSON.stringify(fm));
 check("applyStatus: entering the Completed group writes the day", fmAfter({ status: "todo" }, "done", "2026-11-15") === '{"status":"done","completed":"2026-11-15"}');
 check("applyStatus: moving between completed statuses keeps the date", fmAfter({ status: "done", completed: "2026-11-10" }, "shipped", "2026-11-15") === '{"status":"shipped","completed":"2026-11-10"}');
@@ -81,6 +91,19 @@ check("applyStatus: clearing the status clears the date too", fmAfter({ status: 
 check("applyStatus: a completed status without a date gets one", fmAfter({ status: "done" }, "done", "2026-11-15") === '{"status":"done","completed":"2026-11-15"}');
 check("applyStatus: the blocker reason stays while the task stays in the Deferred group", fmAfter({ status: "blocked", blocker: "security review" }, "waiting", "2026-11-15") === '{"status":"waiting","blocker":"security review"}');
 check("applyStatus: leaving the Deferred group clears the blocker reason", fmAfter({ status: "blocked", blocker: "security review" }, "todo", "2026-11-15") === '{"status":"todo"}');
+check("applyStatus: entering the Deferred group records the day", fmAfter({ status: "todo" }, "blocked", "2026-11-15") === '{"status":"blocked","blockedSince":"2026-11-15"}');
+check("applyStatus: moving between deferred statuses keeps that day", fmAfter({ status: "blocked", blockedSince: "2026-11-10" }, "waiting", "2026-11-15") === '{"status":"waiting","blockedSince":"2026-11-10"}');
+check("applyStatus: a task blocked before the day was recorded gets none later (unknown stays unknown)", fmAfter({ status: "blocked" }, "waiting", "2026-11-15") === '{"status":"waiting"}');
+check("applyStatus: leaving the Deferred group clears the day, to done as well", fmAfter({ status: "blocked", blockedSince: "2026-11-10" }, "todo", "2026-11-15") === '{"status":"todo"}' && fmAfter({ status: "blocked", blockedSince: "2026-11-10" }, "done", "2026-11-15") === '{"status":"done","completed":"2026-11-15"}');
+
+// an extension: the due date moved later once the work is under way; the first keeps the date it replaced as the planned one
+const ext = (was, end, today = "2026-12-07") => JSON.stringify(extension(was, end, ["todo"], today));
+check("extension: pushed out after its start day counts, keeping the old due date as planned", ext({ start: "2026-12-01", end: "2026-12-03", status: "todo" }, "2026-12-10") === '{"planned":"2026-12-03","extensions":1}');
+check("extension: a second one keeps the first plan and counts on", ext({ start: "2026-12-01", end: "2026-12-10", status: "in-progress", planned: "2026-12-03", extensions: 1 }, "2026-12-15") === '{"planned":"2026-12-03","extensions":2}');
+check("extension: planning moves nothing (before the start day, or on it)", ext({ start: "2026-12-09", end: "2026-12-10", status: "todo" }, "2026-12-14") === "null" && ext({ start: "2026-12-07", end: "2026-12-07", status: "todo" }, "2026-12-10") === "null");
+check("extension: work already started counts before its start day", ext({ start: "2026-12-09", end: "2026-12-10", status: "in-progress" }, "2026-12-14") === '{"planned":"2026-12-10","extensions":1}');
+check("extension: pulling a date in, keeping it, or giving a first due date is none", ext({ start: "2026-12-01", end: "2026-12-10" }, "2026-12-08") === "null" && ext({ start: "2026-12-01", end: "2026-12-10" }, "2026-12-10") === "null" && ext({ start: "2026-12-01" }, "2026-12-10") === "null" && ext({ start: "2026-12-01", end: "2026-12-10" }, undefined) === "null");
+check("extension: a deadline with no start counts once its day has passed", ext({ end: "2026-12-06", status: "todo" }, "2026-12-09") === '{"planned":"2026-12-06","extensions":1}' && ext({ end: "2026-12-08", status: "todo" }, "2026-12-09") === "null");
 {
   const keys = { ...KEYS, deviation: "סיבת_העיכוב" };
   const fm = { status: "blocked", blocker: "waiting for a slot", סיבת_העיכוב: "the first slot was unavailable" };
@@ -196,6 +219,19 @@ check("kanban: with no current card, next skips the blocked and done lanes", JSO
 check("kanban: step lanes (not statuses) are read in order, formatting stripped", JSON.stringify(kanbanStep([lane("שלב 1", "x א"), lane("שלב 2", "[[DB|חיבור]] @{2026-11-10}")], KS, "in-progress")) === '{"card":"חיבור","stage":"שלב 2"}');
 check("kanban: nothing when every card is done", JSON.stringify(kanbanStep([lane("To do", "x a")], KS, "in-progress")) === "{}");
 
+// what the steps say beyond their count: the work has started, and what it is held up on
+const NS = ["todo"];
+check("steps: nothing ticked and everything in To do is not started", !stepSigns([lane("To do", "a", "b")], KS, NS).moved);
+check("steps: a tick says the work has started, wherever the card sits", stepSigns([lane("To do", "x a", "b")], KS, NS).moved);
+check("steps: an open card past the not-started lanes says so too", stepSigns([lane("To do", "a"), lane("In progress", "b")], KS, NS).moved && stepSigns([lane("done", "b")], KS, NS).moved);
+check("steps: phase lanes only count their ticks", !stepSigns([lane("שלב 1", "a")], KS, NS).moved && stepSigns([lane("שלב 1", "x a")], KS, NS).moved);
+check("steps: a card in a Cancelled lane is no start", !stepSigns([lane("Dropped", "a")], [...KS, { id: "drop", label: "Dropped", group: "cancelled" }], NS).moved);
+check("steps: open cards in a Blocked lane are what the task is held up on", stepSigns([lane("blocked", "wait for DBA", "x old"), lane("To do", "b")], KS, NS).stuck.map((c) => c.text).join() === "wait for DBA" && stepSigns([lane("To do", "b")], KS, NS).stuck.length === 0);
+check("kanban: an archive holding cards means steps were done", kanbanArchived(fakeCache(archived)[0]) && !kanbanArchived(fakeCache("## To do\n- [ ] a")[0]) && !kanbanArchived(null));
+// a new board: a lane per status, the Completed one ticking what is dropped in it, checkboxes shown, no card yet
+const fresh = kanbanText(KS);
+check("kanban: a new board is set up for ticking", fresh.startsWith("---\nkanban-plugin: board\n---\n") && fresh.includes("## Done\n\n**Complete**\n") && !fresh.includes("## To do\n\n**Complete**") && fresh.includes('"show-checkboxes":true') && lanesOf(fresh) === "To do: | In progress: | Blocked: | Done:");
+
 // ----- subtask nesting -----
 const sub = [
   { path: "p/F/Parent.md", name: "Parent", groups: ["F"], start: "2026-03-01", end: "2026-03-02", after: [], milestone: false },
@@ -290,6 +326,39 @@ check("withBody: keeps an empty ---/---, and the body can be emptied", withBody(
 check("withBody: no frontmatter", withBody("old", "new") === "new\n");
 
 check("movePaths: follows file and folder renames", movePaths(["A/x.md", "A/sub/y.md", "B.md", "AB.md"], "A", "Z").join() === "Z/x.md,Z/sub/y.md,B.md,AB.md" && movePaths(["B.md"], "B.md", "C.md")[0] === "C.md");
+
+// ── needs detail: a note nobody has written in yet ──
+const template = "---\nstatus: todo\n---\n# Goal\n\n%% who is it for? %%\n\n## Done when\n\n%% a result someone can check\nand who accepts it %%\n\n## Next steps\n\n- [ ] \n1. \n\n***\n> \n";
+check("isBare: a fresh copy of the template is bare", isBare(template));
+check("isBare: an empty note is bare", isBare("") && isBare("---\nstatus: todo\n---\n"));
+check("isBare: a sentence under a heading is detail", !isBare(template + "Ship the adapter to production.\n"));
+check("isBare: a step with words is detail", !isBare("## Next steps\n- [ ] call Dana\n"));
+check("isBare: a line of tags is detail too", !isBare("#urgent\n"));
+
+// ── status lines: the newest one, and adding one ──
+const status = "## Status\n2026-11-20 — form checked\n- 2026-12-01 — page drafted · next: review\n- [ ] 2026-12-02 ask security\n2026-12-20 — deadline\n2026-02-30 — no such day\nsee 2026-12-03 inline\n";
+check("lastStatus: the newest line up to today, a list item or not, with its words", lastStatus(status, "2026-12-03")?.day === "2026-12-02" && lastStatus(status, "2026-12-03").text === "ask security");
+check("lastStatus: the words come without the dash", lastStatus(status, "2026-12-01").text === "page drafted · next: review");
+check("lastStatus: of two lines on one day, the upper one", lastStatus("2026-12-03 — second thought\n2026-12-03: first\n", "2026-12-03").text === "second thought");
+check("lastStatus: a later date is a deadline, not an update", lastStatus("2026-12-20 — deadline\n", "2026-12-03") === undefined);
+check("lastStatus: a date inside a line isn't a status line", lastStatus("see 2026-12-03 inline\n", "2026-12-03") === undefined);
+check("lastStatus: an impossible date is ignored", lastStatus("2026-02-30 — x\n", "2026-12-03") === undefined);
+check("lastStatus: the frontmatter's dates don't count", lastStatus("---\nstart: 2026-11-01\n---\nbody\n", "2026-12-03") === undefined);
+check("lastStatus: CRLF notes read the same", lastStatus("## Status\r\n2026-12-02 — moved\r\n", "2026-12-03").text === "moved");
+check("isBare: status lines alone leave a note still needing its detail", isBare(template + "## Status\n2026-12-02 — started\n") && !isBare(template + "A real goal.\n## Status\n2026-12-02 — started\n"));
+
+const kit = "---\nstatus: doing\n---\n# מטרה\n\n## סטטוס\n\n%% הוסיפו שורה בראש הסעיף. לדוגמה 2026-12-03 — נבדק %%\n\n## קשור ל־\n";
+const once = addStatusLine(kit, "2026-12-06", "נבדק הטופס · הבא: אישור");
+check("addStatusLine: under the Status heading, above the template's hint", once === "---\nstatus: doing\n---\n# מטרה\n\n## סטטוס\n\n2026-12-06 — נבדק הטופס · הבא: אישור\n\n%% הוסיפו שורה בראש הסעיף. לדוגמה 2026-12-03 — נבדק %%\n\n## קשור ל־\n");
+const twice = addStatusLine(once, "2026-12-07", "אושר");
+check("addStatusLine: the next one goes on top of the last", twice.includes("## סטטוס\n\n2026-12-07 — אושר\n2026-12-06 — נבדק הטופס · הבא: אישור\n") && lastStatus(twice, "2026-12-07").text === "אושר");
+check("addStatusLine: a list keeps its style (no checkbox)", addStatusLine("## Status\n\n- [x] 2026-12-01 — drafted\n", "2026-12-06", "sent") === "## Status\n\n- 2026-12-06 — sent\n- [x] 2026-12-01 — drafted\n");
+check("addStatusLine: a heading followed by text keeps a blank line between", addStatusLine("## Updates\nold words\n", "2026-12-06", "sent") === "## Updates\n\n2026-12-06 — sent\n\nold words\n");
+check("addStatusLine: dated lines in another section don't pull it there", addStatusLine("## Next steps\n- [ ] 2026-12-10 deliver\n\n## Status\n\n## Links\n", "2026-12-06", "sent") === "## Next steps\n- [ ] 2026-12-10 deliver\n\n## Status\n\n2026-12-06 — sent\n\n## Links\n");
+check("addStatusLine: no Status section: above the first dated line", addStatusLine("Goal\n\n2026-12-01 — drafted\n", "2026-12-06", "sent") === "Goal\n\n2026-12-06 — sent\n2026-12-01 — drafted\n");
+check("addStatusLine: no section and no dated line: at the end", addStatusLine("---\na: 1\n---\nGoal\n\n\n", "2026-12-06", "sent") === "---\na: 1\n---\nGoal\n\n2026-12-06 — sent\n" && addStatusLine("", "2026-12-06", "sent") === "2026-12-06 — sent\n");
+check("addStatusLine: several lines become one; nothing to say changes nothing", addStatusLine("x\n", "2026-12-06", " a\n b  ") === "x\n\n2026-12-06 — a b\n" && addStatusLine("x\n", "2026-12-06", "  \n") === "x\n");
+check("addStatusLine: a CRLF note stays CRLF", addStatusLine("---\r\na: 1\r\n---\r\n## Status\r\n", "2026-12-06", "sent") === "---\r\na: 1\r\n---\r\n## Status\r\n\r\n2026-12-06 — sent\r\n");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

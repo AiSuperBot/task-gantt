@@ -90,7 +90,11 @@ assert.deepEqual([partial.rows[0].outcome, partial.rows[0].slip], ["open", 2]);
 const without = compare(null, current, options);
 assert.ok(without.flags.includes("no snapshot"));
 assert.equal(without.total.added, 0);
-assert.ok(without.rows.every(r => r.slip == null), "a period reconstructed from today's board has no measured slips");
+assert.ok(without.rows.every(r => r.outcome !== "late" || r.slip > 0), "without a saved plan, slips are measured against each task's own plan");
+// each task against its own plan: the due date before its first extension
+const pushed = compare(null, [task("נדחה פעמיים", { end: "2026-12-14", planned: "2026-12-08", extensions: 2, status: "done", completed: "2026-12-14" })], options).rows[0];
+assert.deepEqual([pushed.plannedEnd, pushed.outcome, pushed.slip, pushed.extensions], ["2026-12-08", "late", 4, 2], "finished on its extended date is still late against its plan");
+assert.ok(factsNote(compare(null, [task("נדחה פעמיים", { end: "2026-12-14", planned: "2026-12-08", extensions: 2, status: "done", completed: "2026-12-14" })], options)).includes("באיחור · הוארך פעמיים"));
 const md = factsNote(report);
 assert.ok(md.includes('snapshot: "Exports/תוכנית.plan.json"'));
 assert.ok(factsNote(compare(snapshotOf(base), current, { ...options, snapshotPath: "Archive/plan 2.plan.json" })).includes('snapshot: "Archive/plan 2.plan.json"'));

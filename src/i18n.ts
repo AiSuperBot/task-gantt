@@ -2,6 +2,9 @@
 
 import type { StatusGroup } from "./types";
 
+// the kinds of change a status report counts since the last one
+export type ChangeWord = "done" | "problem" | "solved" | "moved" | "added" | "dropped";
+
 interface Strings {
   // column headers
   colTask: string;
@@ -128,9 +131,16 @@ interface Strings {
   nowStep: (n: string) => string; // the kanban card being worked on now
   excResume: string;
   boardCue: string;
+  stepsAllDone: string; // a Kanban task's cue once every step is ticked while the task is still open
+  markAs: (status: string) => string; // the button that closes it
+  statusBySteps: (status: string) => string; // a pick refused: its steps have started
+  attStuck: (steps: string, n: number) => string; // held up on steps in its Blocked lane
+  stuckLabel: (n: number) => string; // the same on a card, before the steps' names
   openBoard: string;
   openBoardHint: string;
   attBlocked: string;
+  attSince: (what: string, day: string, workdays: number) => string; // "Blocked since Sun 29 Nov (5 workdays)"
+  blockedFor: (workdays: number) => string; // a blocked card's age, before what it waits for
   fieldAttention: string;
   presetOverview: string;
   layoutPeople: string; // the layout with one card per person
@@ -151,6 +161,15 @@ interface Strings {
   pickInterruptBody: (n: string) => string;
   sharedWith: (n: string) => string;
   attOverdue: (d: string) => string;
+  // a task against its plan (shown only once it has slipped)
+  fieldDeviation: string;
+  lateAsk: string; // the reason field of an overdue task
+  slipAsk: string; // the reason field of a task extended or finished after its plan
+  plannedOn: (d: string) => string; // "planned Thu 3 Dec"
+  extendedTimes: (n: number) => string; // "extended twice"
+  extendedTag: (n: number) => string; // the same on a card
+  doneLate: (d: string, n: number) => string; // "done Mon 14 Dec, 7 workdays late"
+  workdaysLate: (n: number) => string; // a finished line in the report
   blockerAsk: string; // the blocker field's placeholder and label
   attDependency: (p: string) => string;
   attResume: (n: string) => string;
@@ -180,7 +199,9 @@ interface Strings {
   sprintHint: string;
   sprintLine: (day: number, days: number, done: number, total: number) => string;
   reportTitle: string; // the status report for a manager (health, headline, sections from the board)
+  reportShort: string; // its toolbar button (team lead tools)
   reportHealth: string;
+  reportHealthHint: string; // under the three health words while none is picked or pointed at
   healthOnTrack: string;
   healthAtRisk: string;
   healthOffTrack: string;
@@ -194,6 +215,87 @@ interface Strings {
   reportAttention: string;
   reportProjects: string;
   reportProject: string; // the projects table's first column
+  reportAsks: string; // what the leader needs from the manager: a field of the dialog and a section of the report
+  reportAsksHint: string;
+  reportAsksNone: string; // the report's line when the leader asks for nothing
+  reportOptimism: (n: number) => string; // under "On track" while tasks need attention: say why, so the health is believed
+  reportPreview: string; // the preview's caption
+  reportChanges: (day: string) => string; // the switch adding what changed since the last report
+  reportChangesHint: string;
+  reportChangesNone: string; // the switch before any report was sent from this computer
+  reportCopyAs: string;
+  reportMarkdown: string;
+  reportConfluence: string;
+  reportConfluenceHow: string;
+  reportCopiedConfluence: string;
+  reportSave: (folder: string) => string;
+  reportSaved: (path: string) => string;
+  reportWas: (health: string) => string; // the health of the last report, beside today's
+  reportNew: string; // the mark on a problem that is new since the last report
+  changeSince: (day: string) => string;
+  changeTitle: (day: string, n: number) => string;
+  changeNone: string;
+  changeCount: (kind: ChangeWord, n: number) => string;
+  changeGroup: (kind: Exclude<ChangeWord, "done">) => string;
+  changeWas: (what: string) => string;
+  changeDue: (from: string, to: string, shift: number) => string;
+  changeCancelled: string;
+  changeGone: string;
+  // Insights (team lead tools): how a period went against its plan
+  layoutInsights: string;
+  insPlanOf: (date: string) => string;
+  insNoPlan: string;
+  insCaptionPlan: (date: string, n: number) => string;
+  insCaptionNoPlan: string;
+  insExport: string;
+  insExportHint: string;
+  insOnTime: string;
+  insOnTimeOf: (onTime: number, due: number, over: boolean) => string;
+  insNothingDue: string;
+  insStrip: string; // the plan's strip, a cell per task (its accessible name)
+  insKey: (k: "onTime" | "late" | "missed" | "dropped" | "open" | "added") => string; // after a count: "6 on time"
+  insAvgSlip: (d: number) => string;
+  insOverdueNow: (n: number) => string;
+  insFindAgain: string;
+  insPeople: string;
+  insProjects: string;
+  insOutcome: (o: "onTime" | "late" | "carried" | "dropped" | "open" | "added" | "overdue") => string;
+  insSlips: string;
+  insNoSlips: string;
+  insNoReason: string;
+  insWithoutReason: (n: number) => string;
+  insExtended: (n: number) => string; // tasks whose due date was pushed out more than once
+  insSlipDays: (n: number) => string;
+  insCauses: string;
+  insCausesDesc: string;
+  insFindCauses: string;
+  insFindHint: string;
+  insThinking: string;
+  insDraft: string;
+  insFailed: (why: string) => string;
+  insConnectAi: string;
+  insEmpty: (period: string) => string;
+  insEmptyDesc: string;
+  insShowAll: (n: number) => string;
+  insCopy: string;
+  insCopied: string;
+  // the quiet cue on People (team lead tools)
+  quietLabel: (n: number) => string;
+  quietHint: (name: string, day: string, n: number) => string;
+  quietNever: (name: string) => string;
+  quietNone: string;
+  // needs detail: open tasks whose note is still empty
+  presetNeedsDetail: string;
+  fieldDetail: string;
+  detailMissing: string;
+  // team lead tools, kept on this computer
+  setLeadHeading: string;
+  setLeadName: string;
+  setLeadDesc: string;
+  setReportFolderName: string;
+  setReportFolderDesc: string;
+  setConfluenceName: string;
+  setConfluenceDesc: string;
   // the plan assistant (an AI chat on the team's own server)
   setAiHeading: string;
   setAiDesc: string;
@@ -355,6 +457,9 @@ interface Strings {
   fieldTags: string;
   addTagPlaceholder: string;
   fieldBody: string;
+  fieldUpdate: string; // the details' one-line update, added to the note as a dated status line
+  updateAsk: string;
+  updateHint: string;
   // delete
   menuDelete: string;
   // color (context menu)
@@ -581,6 +686,9 @@ const STRINGS: Strings = {
   fieldTags: "Tags",
   addTagPlaceholder: "Add a tag…",
   fieldBody: "Body",
+  fieldUpdate: "Update",
+  updateAsk: "What moved · next · blocker",
+  updateHint: "Enter adds it to the note as today's status line. People shows the newest one on the card.",
   menuDelete: "Delete",
   confirmDeleteTitle: "Delete task",
   confirmDeleteBody: (name) => `Delete “${name}”? It will be moved to the trash.`,
@@ -796,9 +904,16 @@ const STRINGS: Strings = {
   nowStep: (n) => `Current step: ${n}`,
   excResume: "Resume",
   boardCue: "Steps",
+  stepsAllDone: "All steps ticked",
+  markAs: (s) => `Mark as ${s}`,
+  statusBySteps: (s) => `Its steps have started, so it stays ${s}.`,
+  attStuck: (steps, n) => `${n === 1 ? "Blocked step" : `${n} blocked steps`}${steps ? `: ${steps}` : ""}`,
+  stuckLabel: (n) => (n === 1 ? "Step" : `${n} steps`),
   openBoard: "Open Kanban",
   openBoardHint: "Open execution board",
   attBlocked: "Blocked",
+  attSince: (what, d, n) => `${what} since ${d}${n > 0 ? ` (${n} ${n === 1 ? "workday" : "workdays"})` : ""}`,
+  blockedFor: (n) => (n > 0 ? `${n} ${n === 1 ? "workday" : "workdays"}` : "today"),
   fieldAttention: "Attention",
   presetOverview: "Overview",
   layoutPeople: "People",
@@ -819,6 +934,14 @@ const STRINGS: Strings = {
   pickInterruptBody: (n) => `${n} has work in progress. Pick the task this urgent work interrupts: it will offer Resume when this is done. Its status and board don’t change.`,
   sharedWith: (n) => ` (shared with ${n})`,
   attOverdue: (d) => `Overdue: due ${d}`,
+  fieldDeviation: "Deviation",
+  lateAsk: "Why is it late?",
+  slipAsk: "Why did it slip?",
+  plannedOn: (d) => `planned ${d}`,
+  extendedTimes: (n) => (n === 1 ? "extended once" : n === 2 ? "extended twice" : `extended ${n} times`),
+  extendedTag: (n) => (n === 2 ? "Extended twice" : `Extended ${n} times`),
+  doneLate: (d, n) => `done ${d}, ${n} ${n === 1 ? "workday" : "workdays"} late`,
+  workdaysLate: (n) => `${n} ${n === 1 ? "workday" : "workdays"} late`,
   blockerAsk: "What is it waiting for?",
   attDependency: (p) => `Waits on ${p}: the dates break the dependency`,
   attResume: (n) => `Ready to resume (finished: ${n})`,
@@ -848,7 +971,9 @@ const STRINGS: Strings = {
   sprintHint: "The current sprint: a note tagged #sprint (or #ספרינט) whose dates include today (its name carries the goal). Days count workdays (the non-working days in settings are skipped); done counts the whole team’s sprint work, as the Board shows it. Click to open it. The bar fills with the work done; its mark is today.",
   sprintLine: (d, n, done, total) => `day ${d} of ${n} · ${done} of ${total} done`,
   reportTitle: "Status report",
+  reportShort: "Report",
   reportHealth: "How is it going?",
+  reportHealthHint: "Optional. The report opens with it.",
   healthOnTrack: "On track",
   healthAtRisk: "At risk",
   healthOffTrack: "Off track",
@@ -856,12 +981,106 @@ const STRINGS: Strings = {
   healthAtRiskDesc: "We can meet it if a risk is handled.",
   healthOffTrackDesc: "We will miss it unless something changes.",
   reportHeadline: "Headline",
-  reportHeadlineHint: "What should your manager know first? Include any ask.",
+  reportHeadlineHint: "What should your manager know first?",
   reportCopy: "Copy report",
   reportCopied: "Status report copied. Paste it into a note or a message.",
   reportAttention: "Needs attention",
   reportProjects: "Projects",
   reportProject: "Project",
+  reportAsks: "What I need from you",
+  reportAsksHint: "One per line: a decision, an approval or help, and by when. Left empty, the report says you need nothing.",
+  reportAsksNone: "nothing this time.",
+  reportOptimism: (n) => `${n === 1 ? "1 task needs" : `${n} tasks need`} attention: say why in the headline.`,
+  reportPreview: "As your manager will read it",
+  reportChanges: (d) => `Changes since ${d}`,
+  reportChangesHint: "Adds one line of what changed since the last report you copied or saved, with the details folded under it, and marks new problems.",
+  reportChangesNone: "Shows what changed since the last report, from your next report on.",
+  reportCopyAs: "Copy as",
+  reportMarkdown: "Markdown",
+  reportConfluence: "Confluence",
+  reportConfluenceHow: "In the Confluence editor, click where the report goes (inside your macro), press Ctrl+Shift+D, paste and choose Insert.",
+  reportCopiedConfluence: "Copied for Confluence. In the editor: Ctrl+Shift+D, paste, Insert.",
+  reportSave: (f) => `Save to ⁨${f}⁩`,
+  reportSaved: (p) => `Report saved to ${p}.`,
+  reportWas: (h) => `was ${h}`,
+  reportNew: "new",
+  changeSince: (d) => `Since ${d}:`,
+  changeTitle: (d, n) => `What changed since ${d} (${n})`,
+  changeNone: "no changes",
+  changeCount: (k, n) => {
+    switch (k) {
+      case "done": return `${n} done`;
+      case "problem": return n === 1 ? "1 new problem" : `${n} new problems`;
+      case "solved": return `${n} solved`;
+      case "moved": return n === 1 ? "1 date moved" : `${n} dates moved`;
+      case "added": return `${n} added`;
+      case "dropped": return `${n} dropped`;
+    }
+  },
+  changeGroup: (k) => {
+    switch (k) {
+      case "problem": return "New problems";
+      case "solved": return "Solved";
+      case "moved": return "Dates moved";
+      case "added": return "Added";
+      case "dropped": return "Dropped";
+    }
+  },
+  changeWas: (w) => `was ${w}`,
+  changeDue: (from, to, n) => `due ${from} → ${to}${n ? ` (${n > 0 ? "+" : "−"}${Math.abs(n)} ${Math.abs(n) === 1 ? "workday" : "workdays"})` : ""}`,
+  changeCancelled: "cancelled",
+  changeGone: "no longer on the board",
+  layoutInsights: "Insights",
+  insPlanOf: (d) => `Plan of ${d}`,
+  insNoPlan: "No saved plan",
+  insCaptionPlan: (d, n) => `Against the plan you exported on ${d} · ${n} tasks`,
+  insCaptionNoPlan: "No plan was saved for this period: each task is measured against its own planned date, and work added after the plan can't be told apart. Export the work plan when a period starts.",
+  insExport: "Export",
+  insExportHint: "Plan vs actual as a PowerPoint deck, with a facts note beside it",
+  insOnTime: "on time",
+  insOnTimeOf: (a, b, over) => `${a} of ${b} ${over ? "due in the period" : "due so far"}`,
+  insNothingDue: "Nothing has come due yet",
+  insStrip: "The plan, a cell per task",
+  insKey: (k) => ({ onTime: "on time", late: "finished late", missed: "not done by its date", dropped: "dropped", open: "not due yet", added: "added after the plan" })[k],
+  insAvgSlip: (d) => `+${d} workdays on average`,
+  insOverdueNow: (n) => `${n} overdue now`,
+  insFindAgain: "Ask again",
+  insPeople: "People",
+  insProjects: "Projects",
+  insOutcome: (o) => ({ onTime: "On time", late: "Late", carried: "Carried over", dropped: "Dropped", open: "Open", added: "Added", overdue: "Overdue" })[o],
+  insSlips: "What slipped",
+  insNoSlips: "Nothing slipped. Every task that came due was done on time.",
+  insNoReason: "No reason yet",
+  insWithoutReason: (n) => `${n} without a reason`,
+  insExtended: (n) => `${n} extended more than once`,
+  insSlipDays: (n) => `+${n} ${n === 1 ? "workday" : "workdays"}`,
+  insCauses: "Why it slipped",
+  insCausesDesc: "Your assistant can group the reasons into causes and suggest steps for next period.",
+  insFindCauses: "Find causes and next steps",
+  insFindHint: "Sends these tasks and their reasons to the AI server in settings, which groups the reasons into causes and suggests what to change next period.",
+  insThinking: "Reading the reasons…",
+  insDraft: "A draft from your assistant. Check it against the tasks before you share it.",
+  insFailed: (w) => `The assistant couldn't answer: ${w}`,
+  insConnectAi: "Set an AI server in settings to have these grouped into causes, with steps for next period.",
+  insEmpty: (p) => `Nothing is planned in ⁨${p}⁩ yet.`,
+  insEmptyDesc: "Tasks with dates in this period show here.",
+  insShowAll: (n) => `Show all ${n}`,
+  insCopy: "Copy",
+  insCopied: "Copied. Paste it into a note or a message.",
+  quietLabel: (n) => `No update in ${n} workdays`,
+  quietHint: (name, d, n) => `Nothing new on ${name}'s started work since ${d} (${n} workdays): no step added, changed or ticked, and no update written. Worth asking whether something is stuck.`,
+  quietNever: (name) => `Nothing new on ${name}'s started work yet: no step added, changed or ticked, and no update written.`,
+  quietNone: "No update yet",
+  presetNeedsDetail: "Needs detail",
+  fieldDetail: "Detail",
+  detailMissing: "Not written yet",
+  setLeadHeading: "Team lead tools on this computer",
+  setLeadName: "Team lead tools",
+  setLeadDesc: "Adds Insights next to People, a cue on people who have been quiet for a work week, and saving status reports to a folder. Kept on this computer only, so the team's computers never show them.",
+  setReportFolderName: "Reports folder",
+  setReportFolderDesc: "Where Save puts each status report, as a dated note. Use a folder only you and your manager share, such as a Vault Rooms room of the two of you.",
+  setConfluenceName: "Confluence macro",
+  setConfluenceDesc: "Optional. The name of the macro your report sits in on its Confluence page (a right-to-left text macro, say), as its wiki markup writes it. Each copy for Confluence is then wrapped in it, so it pastes anywhere in one step.",
   setAiHeading: "AI assistant",
   setAiDesc: "Chat with the board: ask about projects, tasks and statuses, get summaries, and have changes proposed for you to apply. It talks only to the server set here, an OpenAI-compatible chat server on your network (Ollama, vLLM, llama.cpp), sending it the board's tasks as it looks them up; nothing else leaves this computer.",
   setAiUrlName: "Server URL",

@@ -30,12 +30,13 @@ export async function aiCall(plugin: GanttPlugin, path: string, body?: Record<st
 }
 
 // a chat request with the board's tools and the extra fields from Settings, in the API's shape (Responses calls max_tokens max_output_tokens)
-export function chatRequest(plugin: GanttPlugin, messages: ChatMsg[], more: { max_tokens?: number } = {}): Record<string, unknown> {
+// tool_choice "none": an answer in words only, though the board's tools are listed
+export function chatRequest(plugin: GanttPlugin, messages: ChatMsg[], more: { max_tokens?: number; tool_choice?: "none" } = {}): Record<string, unknown> {
   const a = plugin.settings.ai;
   const extra = jsonObject(a.body);
   if (typeof extra === "string") throw new Error(tr().aiBadJson(tr().setAiBodyName, extra));
   if (a.api !== "responses") return chatBody(a.model, messages, { ...extra, ...more });
-  return responsesBody(a.model, messages, { ...extra, ...(more.max_tokens ? { max_output_tokens: more.max_tokens } : {}) });
+  return responsesBody(a.model, messages, { ...extra, ...(more.max_tokens ? { max_output_tokens: more.max_tokens } : {}), ...(more.tool_choice ? { tool_choice: more.tool_choice } : {}) });
 }
 
 // Settings' check: the models the server lists, a short chat with the tools, and the embeddings when a model is set; a line each

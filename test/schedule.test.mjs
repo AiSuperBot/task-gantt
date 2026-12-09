@@ -17,6 +17,7 @@ import {
   offDayGradient,
   autoStatusChanges,
   autoStatusTargets,
+  keptBySteps,
   keepAutoFired,
   migrateAutoFired,
   migrateWeekend,
@@ -220,6 +221,8 @@ check("off-day stripes: none without days off", offDayGradient(0, { off: [] }, 1
   renameAutoStatusId(cfgF, "doing", "active");
   check("auto: renaming an id updates the records too", cfgF.fired["a.md"].status === "active" && "pin" in cfgF.fired["b.md"]);
   check("auto: the started status never counts as not started", autoStatusTargets(ST, { started: "in-progress", finished: "", notStarted: ["in-progress", "todo"] }).notStarted.join() === "todo");
+  // a Kanban task whose steps have started keeps its started status: a not-started pick is refused (with the label to say why)
+  check("steps: a started Kanban task refuses a not-started status only", keptBySteps({ moved: true }, "todo", ST, DEF) === "In progress" && keptBySteps({ moved: true }, "done", ST, DEF) === undefined && keptBySteps({}, "todo", ST, DEF) === undefined && keptBySteps({ moved: true }, undefined, ST, DEF) === undefined);
 }
 
 // the propagation cap: long chains and diamonds finish; past the cap, null rather than a partial result

@@ -47,6 +47,22 @@ export function readSnapshot(text: string): Snapshot | null {
   return { ...v, tasks } as Snapshot;
 }
 
+// pair earlier tasks with today's by the strongest evidence first: the same path, then the same name in the same project, then a name found
+// once on each side. Each round pairs only what is still unpaired and unique on both sides, so an ambiguous name pairs nothing
+export function pairUp<A extends { path: string; project: string; name: string }, B extends { path: string; project: string; name: string }>(left: A[], right: B[]): Map<A, B> {
+  const pairs = new Map<A, B>(), used = new Set<B>();
+  for (const key of [(t: A | B) => t.path, (t: A | B) => JSON.stringify([t.project, t.name]), (t: A | B) => t.name]) {
+    const l = new Map<string, A[]>(), r = new Map<string, B[]>();
+    for (const a of left) if (!pairs.has(a)) l.set(key(a), [...(l.get(key(a)) ?? []), a]);
+    for (const b of right) if (!used.has(b)) r.set(key(b), [...(r.get(key(b)) ?? []), b]);
+    for (const [k, as] of l) {
+      const bs = r.get(k);
+      if (as.length === 1 && bs?.length === 1) pairs.set(as[0], bs[0]), used.add(bs[0]);
+    }
+  }
+  return pairs;
+}
+
 export type Outcome = "onTime" | "late" | "carried" | "dropped" | "open" | "added";
 export const outcomes: Record<Outcome,string> = {onTime:"בזמן",late:"באיחור",carried:"הועבר",dropped:"ירד מהתוכנית",open:"פתוח",added:"נוסף"};
 export const symbols: Record<Outcome,string> = {onTime:"✓",late:"✓",carried:"←",dropped:"✗",open:"○",added:"+"};
@@ -54,6 +70,7 @@ interface Settings extends Pick<GanttSettings,"statuses"|"tagColors"|"folderColo
 interface ActualRow {
   path:string; name:string; project:string; assignees:string[]; planned?:PlanTask; current?:Task;
   plannedEnd?:string; actualEnd?:string; outcome:Outcome; slip:number|null; reason?:string; flags:string[];
+  extensions?:number; // how many times its due date was pushed out once under way
 }
 interface Summary extends Record<Outcome,number> { person:string; planned:number; percent:number|null }
 export interface ActualReport {
@@ -68,17 +85,13 @@ export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:Pla
   const mapped=new Map(current.map(t => [t,planTask(t,opts.settings.statuses)]));
   const visible=current.filter(t=> inPeriod(mapped.get(t)!,period) && mapped.get(t)!.statusGroup!=="cancelled");
   const plans=snapshot ? snapshot.tasks.filter(t=>!ignored(t.tags)) : visible.map(t=>mapped.get(t)!);
-  const matches=new Map<PlanTask,Task>(), used=new Set<Task>();
-  // Reserve all stronger matches before trying weaker evidence. Ambiguous groups stay unmatched.
-  for (const key of [(t:PlanTask)=>t.path,(t:PlanTask)=>JSON.stringify([t.project,t.name]),(t:PlanTask)=>t.name]) {
-    const left=new Map<string,PlanTask[]>(), right=new Map<string,Task[]>();
-    for(const p of plans) if(!matches.has(p)) { const k=key(p); const group=left.get(k) ?? []; group.push(p); left.set(k,group); }
-    for(const t of current) if(!used.has(t)) { const k=key(mapped.get(t)!); const group=right.get(k) ?? []; group.push(t); right.set(k,group); }
-    for(const [k,ps] of left) { const ts=right.get(k); if(ps.length===1 && ts?.length===1){matches.set(ps[0],ts[0]);used.add(ts[0]);} }
-  }
+  const back=new Map(current.map(t=>[mapped.get(t)!,t] as const));
+  const matches=new Map([...pairUp(plans,[...back.keys()])].map(([p,q])=>[p,back.get(q)!] as const));
+  const used=new Set(matches.values());
   const rows:ActualRow[]=plans.map(p=>{
     const t=matches.get(p), group=t && mapped.get(t)!.statusGroup;
-    const plannedEnd=p.end ?? p.start;
+    // without a saved plan each task is measured against its own: the due date before its first extension, else its due date
+    const plannedEnd=(!snapshot && t?.planned) || (p.end ?? p.start);
     const due=t && anchorEnd(t), actualEnd=group==="completed" ? t!.completed ?? due : due;
     const flags:string[]=[];
     if(group==="completed" && !t!.completed) flags.push("no done date");
@@ -90,11 +103,11 @@ export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:Pla
     else if(dayToStr(opts.today)>period.end || (due && due>period.end)) outcome="carried";
     else outcome="open";
     return {path:p.path,name:p.name,project:p.project,assignees:p.assignees,planned:p,current:t,plannedEnd,actualEnd,
-      outcome,slip:snapshot && outcome!=="dropped" ? businessSlip : null,reason:t?.deviation,flags};
+      outcome,slip:outcome!=="dropped" ? businessSlip : null,reason:t?.deviation,flags,extensions:t?.extensions};
   });
   if(snapshot) for(const t of visible) if(!used.has(t)){
     const p=mapped.get(t)!; rows.push({path:t.path,name:p.name,project:p.project,assignees:p.assignees,current:t,
-      actualEnd:t.completed ?? p.end,outcome:"added",slip:null,reason:t.deviation,flags:[]});
+      actualEnd:t.completed ?? p.end,outcome:"added",slip:null,reason:t.deviation,flags:[],extensions:t.extensions});
   }
   const empty=(person:string):Summary=>({person,planned:0,onTime:0,late:0,carried:0,dropped:0,open:0,added:0,percent:null});
   const persons=new Map<string,Summary>(),total=empty("סה״כ");
@@ -120,7 +133,9 @@ export function buildActualPlan(r:ActualReport,settings:Settings,today:number) {
   return buildWorkPlan({tasks,settings,period:r.period,board:r.board,today,marks});
 }
 export const baselineCaption=(r:ActualReport)=>r.snapshot ? "תוכנית מיום "+r.snapshot.exported.slice(0,10) :
-  "התכנון משוחזר מהלוח הנוכחי. ללא תמונת תוכנית אי אפשר למדוד החלקות ותוספות.";
+  "התכנון משוחזר מהלוח הנוכחי: כל משימה נמדדת מול היעד המתוכנן שלה (היעד שלפני ההארכה הראשונה). ללא תמונת תוכנית אי אפשר לזהות עבודה שנוספה.";
+// how many times a task's due date was pushed out, as the deck says it
+const extendedHe=(n?:number)=>!n ? "" : n===1 ? "הוארך פעם אחת" : n===2 ? "הוארך פעמיים" : `הוארך ${n} פעמים`;
 export function reportTables(r:ActualReport){
   const keys: (keyof Summary)[]=["person","planned","onTime","late","carried","dropped",...(r.total.open?["open" as const]:[]),...(r.snapshot?["added" as const]:[]),"percent"];
   const labels:Record<keyof Summary,string>={person:"אחראי",planned:"תוכנן",...outcomes,percent:"אחוז בזמן"};
@@ -129,7 +144,7 @@ export function reportTables(r:ActualReport){
   const who=(x:ActualRow)=>x.assignees.map(linkLabel).join(", ")||"ללא אחראי";
   exceptions.sort((a,b)=>who(a).localeCompare(who(b),"he") || (b.slip??0)-(a.slip??0) || a.name.localeCompare(b.name,"he"));
   const deviations=[["משימה","אחראי","יעד מתוכנן","סיום או יעד חדש","ימי חריגה","תוצאה","סיבה"],...exceptions.map(x=>[
-    x.name,who(x),x.plannedEnd??"—",x.actualEnd??"—",x.slip===null?"—":String(x.slip),outcomes[x.outcome]+(x.flags.includes("no done date")?" (חסר תאריך סיום)":""),
+    x.name,who(x),x.plannedEnd??"—",x.actualEnd??"—",x.slip===null?"—":String(x.slip),outcomes[x.outcome]+(x.flags.includes("no done date")?" (חסר תאריך סיום)":"")+(x.extensions?" · "+extendedHe(x.extensions):""),
     x.reason || "חסרה סיבה"])];
   return {summary,deviations};
 }

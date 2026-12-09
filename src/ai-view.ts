@@ -1,6 +1,6 @@
 // The plan assistant's panel (right sidebar): a chat with the team's own AI server about the board used last. Answers come back as
 // Markdown; changes come back as a proposal card that writes nothing until Apply, which is one undoable step on the board.
-import { ItemView, MarkdownRenderer, Platform, setIcon, WorkspaceLeaf } from "obsidian";
+import { App, Component, ItemView, MarkdownRenderer, Platform, setIcon, WorkspaceLeaf } from "obsidian";
 import type GanttPlugin from "./main";
 import type { GanttView } from "./view";
 import { cosine, Edit, Fields, isHebrew, readEmbeddings, readReply, requestNote, runTool, safeLink, safeMarkdown, systemPrompt, ToolCall } from "./ai";
@@ -9,6 +9,13 @@ import { t as tr } from "./i18n";
 import { formatDate } from "./timeline";
 
 export const VIEW_TYPE_AI = "task-gantt-ai";
+
+// an assistant's answer as formatted text, safely: no visible reasoning, nothing that loads from the web or runs another plugin's code, and
+// only a web or mail address written out in full stays clickable (a tag, or an address with another scheme, becomes its text)
+export async function renderReply(app: App, text: string, el: HTMLElement, owner: Component): Promise<void> {
+  await MarkdownRenderer.render(app, safeMarkdown(text.replace(/<think>[\s\S]*?<\/think>/g, "").trim()), el, "", owner);
+  for (const a of Array.from(el.querySelectorAll("a"))) if (!safeLink(a.getAttribute("href") ?? "")) a.replaceWith(a.textContent ?? "");
+}
 const ROUNDS = 6; // lookups per question before giving up (small models can loop)
 
 type Msg = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
@@ -183,11 +190,7 @@ export class AiView extends ItemView {
   private async bubble(who: "user" | "assistant", text: string): Promise<void> {
     const el = this.log.createDiv({ cls: `ogantt-ai-msg is-${who}`, attr: { dir: "auto" } });
     if (who === "user") el.setText(text);
-    else {
-      await MarkdownRenderer.render(this.app, safeMarkdown(text.replace(/<think>[\s\S]*?<\/think>/g, "").trim()), el, "", this);
-      // what can still be clicked is a web address written out in full; a tag, or an address with another scheme, becomes its text
-      for (const a of Array.from(el.querySelectorAll("a"))) if (!safeLink(a.getAttribute("href") ?? "")) a.replaceWith(a.textContent ?? "");
-    }
+    else await renderReply(this.app, text, el, this);
     this.log.scrollTop = this.log.scrollHeight;
   }
 

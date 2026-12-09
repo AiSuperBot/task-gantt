@@ -31,6 +31,7 @@ export function matchFilter(t: Task, f: Filter, statuses: StatusDef[], today: nu
   // reads as "unset" — and therefore still counts as incomplete
   const group = f.field === "statusGroup" ? statusGroupOf(statuses, t.status) : undefined;
   const vals = f.field === "attention" ? attentionOf(t, statuses, today)
+    : f.field === "detail" ? (t.bare ? ["missing"] : [])
     : f.field === "status" ? (t.status ? [t.status] : [])
     : f.field === "statusGroup" ? (group ? [group] : [])
       : f.field === "assignee" ? t.assignees.map(linkLabel)
@@ -42,12 +43,17 @@ export function matchFilter(t: Task, f: Filter, statuses: StatusDef[], today: nu
   return f.op === "isNot" ? !hit : hit;
 }
 
-// what needs attention (for filters): blocked (the Deferred group), overdue, urgent; finished work has none
+// blocked: a Deferred-group status, or a Kanban task with a step in its Blocked lane (its people say it on the steps, not on the status)
+export function isBlocked(t: Task, statuses: StatusDef[]): boolean {
+  return statusGroupOf(statuses, t.status) === "deferred" || !!t.stuck;
+}
+
+// what needs attention (for filters): blocked (the Deferred group, or a step held up), overdue, urgent; finished work has none
 export const ATTENTION = ["blocked", "overdue", "urgent"];
 export function attentionOf(t: Task, statuses: StatusDef[], today: number): string[] {
   if (!isOpen(t, statuses)) return [];
   return [
-    statusGroupOf(statuses, t.status) === "deferred" ? "blocked" : "",
+    isBlocked(t, statuses) ? "blocked" : "",
     isOverdue(t, statuses, today) ? "overdue" : "",
     isUrgent(t) ? "urgent" : "",
   ].filter(Boolean);
@@ -131,7 +137,7 @@ export function exceptionsOf(t: Task, statuses: StatusDef[], today: number, conf
   const has: Record<Exception, () => boolean> = {
     urgent: () => isUrgent(t),
     overdue: () => isOverdue(t, statuses, today),
-    blocked: () => statusGroupOf(statuses, t.status) === "deferred",
+    blocked: () => isBlocked(t, statuses),
     dependency: () => conflicts.has(t.path),
     interrupted: () => ints.interrupted.has(t.path),
     resume: () => ints.resume.has(t.path),
@@ -144,7 +150,7 @@ export function openCounts(open: Task[], statuses: StatusDef[], today: number, s
   return [
     open.length,
     startedId ? open.filter((t) => t.status === startedId).length : 0,
-    open.filter((t) => statusGroupOf(statuses, t.status) === "deferred").length,
+    open.filter((t) => isBlocked(t, statuses)).length,
     open.filter((t) => isOverdue(t, statuses, today)).length,
     open.filter(isUrgent).length,
   ];

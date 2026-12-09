@@ -131,6 +131,10 @@ button.ogantt-title {
 .ogantt-history button {
   padding: 0 8px;
 }
+/* a layout this computer doesn't offer (Insights without the team lead tools); the buttons' own display would override [hidden] */
+.ogantt-seg button[hidden] {
+  display: none;
+}
 .ogantt-seg button:disabled {
   opacity: 0.4;
   cursor: default;
@@ -193,6 +197,33 @@ button.ogantt-title {
   gap: 6px 12px;
   margin-left: auto;
   font-size: var(--font-ui-small);
+}
+/* the status report's button (team lead tools): at the bar's end in every layout, beside Display on the Timeline */
+button.ogantt-report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+button.ogantt-report-btn[hidden] {
+  display: none;
+}
+button.ogantt-report-btn:not([hidden]) + .ogantt-options {
+  margin-left: 0;
+}
+/* the Timeline's bar is the fullest: before it would wrap, Report and then Display give way to their icons (the names stay as tooltips) */
+.ogantt-toolbar {
+  container-type: inline-size;
+}
+@container (max-width: 1150px) {
+  .ogantt-board:not(.is-cards) .ogantt-report-btn .ogantt-opt-label {
+    display: none;
+  }
+}
+@container (max-width: 1100px) {
+  .ogantt-board:not(.is-cards) .ogantt-report-btn:not([hidden]) + .ogantt-options .ogantt-opt-label {
+    display: none;
+  }
 }
 /* the Display menu button (icon + "Display" + caret) */
 button.ogantt-opt-gear {
@@ -321,7 +352,9 @@ button.ogantt-opt-gear {
 .ogantt-filter-group {
   display: flex;
   flex: 1;
-  min-width: 0;
+  /* never narrower than its widest chip: the row wraps instead of the next control drawing over a chip */
+  min-width: min-content;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
@@ -365,6 +398,8 @@ button.ogantt-opt-gear {
 /* a chip for one active filter */
 .ogantt-filter-chip {
   display: inline-flex;
+  flex-shrink: 0; /* a long chip wraps to the next line rather than shrinking under its text (the match toggle drew over it) */
+  max-width: 100%;
   align-items: center;
   border-radius: 12px;
   font-size: 0.9em;
@@ -2139,6 +2174,38 @@ button.ogantt-board-cue:hover {
 .ogantt-exec-open {
   margin-top: 4px;
 }
+/* a Kanban task whose steps are all ticked waits to be closed: its cue steps forward (the words say it; green only on the icon, which is
+   too light for text on a white card) and one button closes it */
+.ogantt-board-cue.is-ready {
+  color: var(--text-normal);
+}
+.ogantt-board-cue.is-ready .ogantt-board-cue-icon {
+  color: var(--color-green);
+}
+button.ogantt-close-task:not(.mod-cta) {
+  flex: none;
+  height: auto;
+  min-height: 24px; /* target size (WCAG 2.5.8) */
+  padding: 2px 8px;
+  font-size: inherit;
+}
+.ogantt-exec-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ogantt-exec-acts .ogantt-exec-open {
+  margin-top: 0;
+}
+/* the New task button's mark for the kind it makes (shown when that isn't a note) */
+.ogantt-add-mark,
+.ogantt-add-mark .svg-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
 .ogantt-exec-all {
   align-self: stretch;
   font-size: var(--font-ui-smaller);
@@ -2650,63 +2717,67 @@ button.ogantt-sprint:hover {
   cursor: default;
 }
 
-/* ---- the status report dialog: compose on the left, the report exactly as it will read on the right ---- */
+/* ---- the status report dialog: compose on the left (three inputs), the report as the manager will read it on the right with the switch
+   that adds what changed, and a footer: the form to copy as, then the actions. One accent (Copy); the rest is quiet structure ---- */
 .modal.ogantt-report-modal {
-  width: min(960px, 94vw);
+  width: min(1040px, 94vw);
 }
 .ogantt-report {
   display: grid;
-  grid-template-columns: minmax(260px, 300px) 1fr;
-  gap: 24px;
+  grid-template-columns: minmax(270px, 310px) minmax(0, 1fr);
+  gap: 28px;
   align-items: start;
 }
 @media (max-width: 760px) {
   .ogantt-report {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .ogantt-report-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .ogantt-report-label {
-  margin-top: 4px;
   font-size: var(--font-ui-small);
   font-weight: var(--font-semibold);
   color: var(--text-normal);
 }
 .ogantt-report-label:not(:first-child) {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 .ogantt-report-hint {
-  margin-top: -4px;
+  margin-top: -2px;
   font-size: var(--font-ui-smaller);
+  line-height: 1.45;
   color: var(--text-muted);
 }
+/* the three health words side by side: a dot of its colour and the word; picked, a tint and a ring of that colour. What one means shows
+   underneath, on a line kept for it so nothing moves */
 .ogantt-report-health {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+  margin-top: 2px;
 }
-/* a health word: its colour as a dot, its meaning underneath; picked, it takes a ring and a tint of that colour */
 .ogantt-report button.ogantt-health {
   display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 10px;
-  height: auto;
-  padding: 10px 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 8px;
   border: none;
   border-radius: var(--radius-m);
   background: var(--background-primary);
   box-shadow: 0 0 0 1px var(--background-modifier-border);
-  text-align: start;
-  white-space: normal;
+  font-size: var(--font-ui-small);
+  white-space: nowrap;
   cursor: pointer;
-  transition: box-shadow 120ms cubic-bezier(0.23, 1, 0.32, 1), background-color 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: box-shadow 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .ogantt-report button.ogantt-health:hover {
+  background: var(--background-modifier-hover);
   box-shadow: 0 0 0 1px var(--background-modifier-border-hover);
 }
 .ogantt-health.is-onTrack {
@@ -2719,47 +2790,85 @@ button.ogantt-sprint:hover {
   --ogantt-health: var(--color-red);
 }
 .ogantt-report button.ogantt-health[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--ogantt-health) 10%, var(--background-primary));
-  box-shadow: 0 0 0 2px var(--ogantt-health);
+  background: color-mix(in srgb, var(--ogantt-health) 13%, var(--background-primary));
+  box-shadow: 0 0 0 1.5px var(--ogantt-health);
 }
 .ogantt-health-dot {
   flex: none;
-  width: 10px;
-  height: 10px;
-  margin-top: 5px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--ogantt-health);
 }
-.ogantt-health-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 .ogantt-health-name {
-  font-weight: var(--font-semibold);
+  font-weight: var(--font-medium);
   color: var(--text-normal);
 }
-.ogantt-health-desc {
+.ogantt-report button.ogantt-health[aria-pressed="true"] .ogantt-health-name {
+  font-weight: var(--font-semibold);
+}
+.ogantt-report-meaning {
+  min-height: 1.45em;
+  margin-top: 2px;
+}
+/* On track beside tasks that need attention: the line asks why, in the body colour so it is seen */
+.ogantt-report-meaning.is-nudge {
+  color: var(--text-normal);
+}
+/* the text fields grow with what is written, up to a point, as a note does */
+.ogantt-report-text {
+  width: 100%;
+  min-height: 64px;
+  max-height: 220px;
+  field-sizing: content;
+  resize: none;
+  padding: 8px 10px;
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+.ogantt-report-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+/* the preview's bar: its caption, and the switch that adds what changed (on the thing it changes) */
+.ogantt-report-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+.ogantt-report-caption {
   font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.02em;
   color: var(--text-muted);
 }
-.ogantt-report-headline {
-  width: 100%;
-  min-height: 92px;
-  resize: vertical;
+.ogantt-report-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
 }
-.ogantt-report button.ogantt-report-copy {
-  margin-top: 16px;
-  width: 100%;
+.ogantt-report-switch.is-waiting {
+  color: var(--text-faint);
+  font-weight: var(--font-normal);
+}
+.ogantt-report-switch .checkbox-container {
+  flex: none;
 }
 /* the preview reads like the note it becomes: a sheet with a quiet ring, scrolling inside the dialog */
 .ogantt-report-preview {
-  max-height: min(64vh, 600px);
+  max-height: min(60vh, 560px);
   overflow: auto;
-  padding: 18px 22px;
+  padding: 20px 24px;
   border-radius: var(--radius-l);
   background: var(--background-primary);
-  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 8px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px rgba(0, 0, 0, 0.06);
   font-size: var(--font-ui-small);
   line-height: 1.55;
 }
@@ -2778,6 +2887,69 @@ button.ogantt-sprint:hover {
   --table-text-size: var(--font-ui-small);
   --table-header-size: var(--font-ui-small);
   width: 100%;
+}
+.ogantt-report-foot {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.ogantt-report-as {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ogantt-report-as-label {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.ogantt-report-actions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+/* Copy, with its shortcut beside it in a quiet chip */
+.ogantt-report-actions .ogantt-report-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ogantt-kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: var(--font-smallest);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.02em;
+}
+.ogantt-report-how {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: none;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.ogantt-report-how.is-shown {
+  display: block;
+}
+@media (max-width: 760px) {
+  .ogantt-report-foot {
+    grid-template-columns: 1fr;
+  }
+  .ogantt-report-actions {
+    grid-column: 1;
+    grid-row: 3;
+    justify-content: stretch;
+  }
+  .ogantt-report-actions button {
+    flex: 1;
+    justify-content: center;
+  }
 }
 /* the board: one column per status */
 .ogantt-kb {
@@ -2935,11 +3107,74 @@ button.ogantt-kb-more:hover {
 }
 /* what a blocked card waits for: quiet, under its tags, wrapped rather than cut */
 .ogantt-kcard-why {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   font-size: var(--font-smallest);
   line-height: 1.35;
   color: var(--text-muted);
+}
+/* how long it has been blocked leads (the older, the sooner it needs someone), then what it waits for in its own direction */
+.ogantt-kcard-age {
+  flex: none;
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+}
+.ogantt-kcard-why-text {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
+}
+/* an update (the newest status line): its day, then its words in their own direction. On a People card it is two quiet lines at most (the
+   whole of it on hover); under the details' Update field it reads in full */
+.ogantt-kcard-update,
+.ogantt-update-last {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--font-smallest);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.ogantt-update-day {
+  flex: none;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ogantt-update-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ogantt-kcard-update .ogantt-update-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* the details' Update field: the line to add on top, the newest one said under it */
+.ogantt-detail-field.ogantt-update-field,
+.ogantt-detail-field.ogantt-plan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0;
+}
+/* a slipped task's plan, above why it slipped: quiet, it is a fact, not a field */
+.ogantt-plan-line {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+/* a card whose due date was pushed out more than once: said in words, the icon carries the warning colour */
+.ogantt-kcard-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-normal);
+}
+.ogantt-kcard-ext .ogantt-exc-icon {
+  color: var(--color-orange);
 }
 /* the row's tag and board cue sit plainly in a card (without the row's margins and shrinking) */
 .ogantt-kcard-foot .ogantt-exc,
@@ -3119,4 +3354,531 @@ button.ogantt-whoami-person {
 .ogantt-detail-field > .ogantt-duration-input {
   flex: 1;
   min-width: 0;
+}
+
+/* ---- People: the quiet cue (team lead tools), an exception only: a soft amber pill at the end of the person's line ---- */
+.ogantt-pcard-quiet {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-orange) 11%, transparent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: help;
+}
+.ogantt-pcard-quiet-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-orange);
+}
+
+/* ---- Insights: one figure leads; beside it the plan itself, a strip with a cell per task in the one order the page reads (on time, finished
+   late, not done by its date, dropped, not due yet; added work after a gap). The outcome colours are the page's own, stepped so neighbours
+   stay apart for colour-blind readers too (checked in both themes); "not done by its date" is striped as well, and every colour has its word
+   in the key ---- */
+.ogantt-board.is-insights .ogantt-filterbar,
+.ogantt-board.is-insights .ogantt-legend {
+  display: none;
+}
+.ogantt-ins {
+  --ins-on-time: #18794e;
+  --ins-late: #e8a10c;
+  --ins-missed: #d13b4f;
+  --ins-dropped: var(--text-faint);
+  --ins-open: var(--background-modifier-border);
+  --ins-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  background: var(--background-primary);
+  container-type: inline-size; /* the page folds by its pane's width (sidebars open or closed), not the window's */
+}
+.theme-dark .ogantt-ins {
+  --ins-on-time: #23875a;
+  --ins-late: #c98e2c;
+  --ins-missed: #de5459;
+}
+.ogantt-ins-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 32px 32px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+/* the period (a menu), what it is measured against, and the export at the end of the line */
+.ogantt-ins-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ogantt-ins-head-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.ogantt-ins button.ogantt-ins-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  margin-inline-start: -8px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.ogantt-ins button.ogantt-ins-pick:hover {
+  background: var(--background-modifier-hover);
+}
+.ogantt-ins-period {
+  font-size: 22px;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.015em;
+  color: var(--text-normal);
+}
+.ogantt-ins-caret {
+  display: inline-flex;
+  color: var(--text-faint);
+}
+.ogantt-ins-caret svg {
+  width: 16px;
+  height: 16px;
+}
+.ogantt-ins-caption {
+  max-width: 72ch;
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+.ogantt-ins button.ogantt-ins-export {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-ui-small);
+}
+.ogantt-ins-export-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+.ogantt-ins-export-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.ogantt-ins-calm {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+/* nothing to measure: what is missing and when it shows, in a quiet dashed frame (not an error) */
+.ogantt-ins-empty {
+  padding: 40px 24px;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: var(--radius-l);
+  text-align: center;
+}
+.ogantt-ins-empty-title {
+  font-size: var(--font-ui-medium);
+  color: var(--text-normal);
+}
+.ogantt-ins-empty-desc {
+  margin-top: 4px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+/* the figure that leads, and the plan beside it; open space rather than a box, so it reads first */
+.ogantt-ins-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 20px 56px;
+  padding: 8px 0 12px;
+}
+@container (max-width: 640px) {
+  .ogantt-ins-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ogantt-ins-value {
+  font-size: 64px;
+  line-height: 0.95;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+}
+.ogantt-ins-unit {
+  margin-inline-start: 3px;
+  font-size: 0.45em;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+.ogantt-ins-value-label {
+  margin-top: 12px;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.ogantt-ins-value-sub {
+  margin-top: 2px;
+  font-size: var(--font-ui-small);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.ogantt-ins-work {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+/* a cell per task: it names its task and how it went on hover, and opens it */
+.ogantt-ins-strip {
+  display: flex;
+  gap: 3px;
+  height: 30px;
+}
+.ogantt-ins-strip.is-dense {
+  gap: 1px;
+}
+.ogantt-ins-cell {
+  flex: 1 1 0;
+  min-width: 2px;
+  max-width: 24px;
+  border-radius: 4px;
+  background: var(--ins-swatch);
+  cursor: pointer;
+  transition: transform 160ms var(--ins-ease), filter 160ms var(--ins-ease);
+}
+.ogantt-ins-strip.is-dense .ogantt-ins-cell {
+  border-radius: 1px;
+}
+.ogantt-ins-cell:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.15);
+}
+.ogantt-ins-cell:not(.is-added) + .ogantt-ins-cell.is-added {
+  margin-inline-start: 10px;
+}
+/* the key counts: a swatch, the number, its words, and a quiet line under it where one says more */
+.ogantt-ins-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+.ogantt-ins-key-item {
+  display: grid;
+  grid-template-columns: 10px auto;
+  align-items: center;
+  column-gap: 8px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.ogantt-ins-key-n {
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+}
+.ogantt-ins-key-sub {
+  grid-column: 2;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+.ogantt-ins-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ins-swatch);
+}
+.ogantt-ins .is-onTime {
+  --ins-swatch: var(--ins-on-time);
+}
+.ogantt-ins .is-late {
+  --ins-swatch: var(--ins-late);
+}
+.ogantt-ins .is-dropped {
+  --ins-swatch: var(--ins-dropped);
+}
+.ogantt-ins .is-open {
+  --ins-swatch: var(--ins-open);
+}
+.ogantt-ins-cell.is-missed,
+.ogantt-ins-seg.is-missed,
+.ogantt-ins-swatch.is-missed {
+  background: repeating-linear-gradient(135deg, var(--ins-missed) 0 3px, color-mix(in srgb, var(--ins-missed) 60%, var(--background-primary)) 3px 5px);
+}
+.ogantt-ins-cell.is-added,
+.ogantt-ins-swatch.is-added {
+  background: none;
+  outline: 1px dashed var(--text-faint);
+  outline-offset: -1px;
+}
+/* the cards below: who and which project, what slipped and why */
+.ogantt-ins-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.ogantt-ins-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (max-width: 880px) {
+  .ogantt-ins-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ogantt-ins-card {
+  padding: 18px 20px 16px;
+  border-radius: var(--radius-l);
+  background: var(--background-primary);
+  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.ogantt-ins-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.ogantt-ins-title-n {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--text-muted);
+}
+.ogantt-ins-meta {
+  margin-inline-start: auto;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+  color: var(--text-muted);
+}
+/* a meter row: the name, the planned work as a track split by outcome, the share on time, and work added on top */
+.ogantt-ins-meter {
+  display: grid;
+  grid-template-columns: minmax(72px, 148px) minmax(0, 1fr) 40px 24px;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+  font-size: var(--font-ui-small);
+}
+.ogantt-ins-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-normal);
+}
+.ogantt-ins-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.ogantt-ins-seg {
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--ins-swatch);
+}
+.ogantt-ins-pct {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+}
+.ogantt-ins-plus {
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+/* what slipped: a row per task that opens it; its reason, or the lack of one, right under its name */
+.ogantt-ins-slip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 -10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-m);
+  cursor: pointer;
+  transition: background-color 120ms var(--ins-ease);
+}
+.ogantt-ins-slip:hover,
+.ogantt-ins-slip:focus-visible {
+  background: var(--background-modifier-hover);
+}
+.ogantt-ins-slip:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.ogantt-ins-slip + .ogantt-ins-slip {
+  border-top: 1px solid var(--background-modifier-border);
+  border-radius: 0 0 var(--radius-m) var(--radius-m);
+}
+.ogantt-ins-slip-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ogantt-ins-slip-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+}
+.ogantt-ins-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ins-chip) 14%, transparent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+.ogantt-ins-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ins-chip);
+}
+.ogantt-ins-chip.is-late {
+  --ins-chip: var(--ins-late);
+}
+.ogantt-ins-chip.is-carried,
+.ogantt-ins-chip.is-overdue {
+  --ins-chip: var(--ins-missed);
+}
+.ogantt-ins-chip.is-dropped {
+  --ins-chip: var(--ins-dropped);
+}
+.ogantt-ins-slip-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: var(--font-ui-smaller);
+}
+.ogantt-ins-slip-who {
+  color: var(--text-muted);
+}
+.ogantt-ins-reason {
+  color: var(--text-normal);
+}
+.ogantt-ins-reason.is-missing {
+  font-style: italic;
+  color: var(--text-faint);
+}
+/* why it slipped: what the assistant does, its one button (which waits in place), then its draft, marked as one */
+.ogantt-ins-hint,
+.ogantt-ins-error {
+  margin-bottom: 12px;
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.ogantt-ins-error {
+  color: var(--text-error);
+}
+.ogantt-ins button.ogantt-ins-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ogantt-ins button.ogantt-ins-ask.is-busy:disabled {
+  opacity: 0.8;
+  cursor: progress;
+}
+.ogantt-ins-ask-icon {
+  display: inline-flex;
+}
+.ogantt-ins-ask-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.ogantt-ins-ask.is-busy .ogantt-ins-ask-icon {
+  animation: ogantt-ins-pulse 1.2s ease-in-out infinite;
+}
+@keyframes ogantt-ins-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.ogantt-ins-draft-note {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.ogantt-ins-draft {
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+}
+.ogantt-ins-draft h3 {
+  margin: 0.9em 0 0.35em;
+  font-size: 1em;
+}
+.ogantt-ins-draft > :first-child {
+  margin-top: 0;
+}
+.ogantt-ins-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+/* on the way in (opening Insights, another period), the cells rise in turn and the bars fill from their start; never on a redraw */
+@keyframes ogantt-ins-rise {
+  from {
+    opacity: 0;
+    transform: scaleY(0.3);
+  }
+}
+@keyframes ogantt-ins-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+.ogantt-ins.is-entering .ogantt-ins-cell {
+  transform-origin: bottom;
+  animation: ogantt-ins-rise 420ms var(--ins-ease) backwards;
+  animation-delay: calc(min(var(--i), 40) * 9ms);
+}
+.ogantt-ins.is-entering .ogantt-ins-bar {
+  transform-origin: left center;
+  animation: ogantt-ins-fill 560ms var(--ins-ease) 120ms backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ogantt-ins.is-entering .ogantt-ins-cell,
+  .ogantt-ins.is-entering .ogantt-ins-bar,
+  .ogantt-ins-ask.is-busy .ogantt-ins-ask-icon {
+    animation: none;
+  }
+  .ogantt-ins-cell:hover {
+    transform: none;
+  }
 }

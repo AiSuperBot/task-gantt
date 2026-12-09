@@ -68,6 +68,18 @@ _Avoid_: Property, Attribute, Metadata
 Obsidian's native tags (frontmatter `tags:` + body `#tag`). Multi-valued; used by filters, grouping and the Tags column. Where a Group (folder) is exclusive, one place only, tags are **additive multiple membership** (a drag and drop onto a tag group adds the tag; when grouped, a task appears in several groups). Reading includes body `#tag`s, but tags are added and removed in the frontmatter `tags:`.
 _Avoid_: Label, Category, Keyword
 
-**Deviation reason** — the explanation the team records when a task slips. **Plan snapshot** — the dated tasks saved alongside an exported work plan.
+**Deviation reason** — the explanation the team records when a task slips; asked only once it has (overdue, extended, or finished after its plan). **Plan snapshot** — the dated tasks saved alongside an exported work plan.
+
+**Extension** — the due date moved later once the work is under way (a status past the not-started ones, or past its first day); moves before that are planning. The first extension keeps the date it replaced as the **planned due date** (`planned`), and each one counts (`extensions`), in the same write as the date. A task's own plan is its planned due date, else its due date: the report and Insights (without a saved plan) measure lateness against it, and a card says *Extended twice* once it moved more than once.
 
 **Outcome** — where a task ended up relative to a plan for a quarter or half: on time, late, carried over, dropped, still open or added during the period. The export uses the board’s workweek to count slips.
+
+**Report snapshot** — what a sent status report saw (each task's status group, due date, problems, finish day, and the health), kept in this computer's local storage per board. The next report's **changes** are measured against the last one sent before today: new problems, solved, dates moved, added, dropped and done.
+
+**Team lead tools** — the toolbar's Report button, Insights, the quiet cue and saving reports to a folder: switched on per computer (local storage), never by a shared settings file.
+
+**Update** (status line) — a line in a task's note that starts with a date: what moved, what is next, what blocks. The details' Update field adds one dated today on top of the note's Status section; the newest shows on the task's card in People and under the field. Plain notes only: a Kanban task's steps are its update (ticked = what moved, the current step = next, a step in Blocked = the blocker), and any change to them is news.
+
+**Steps** — a Kanban task's cards. They say where the task stands, so its people don't set a status as well: it **reads as started** from the first ticked or moved step (worked out on every computer, never written; `noteStatus` keeps what the note holds), a step in a lane named like a Deferred status makes it **Blocked** for attention with the step as the reason (`stuck`), and with every step ticked it is **ready**: one click on Mark as Done closes it (a person closes a task, ticks don't).
+
+**Quiet** — a person whose started work shows no sign of progress (a change to a Kanban task's steps, an update on a plain note, the work starting) for a work week. **Bare** — a task whose note holds nothing but headings, comments, empty steps and updates; the Needs detail preset finds them.

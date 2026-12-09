@@ -12,6 +12,7 @@ import { dayToStr, formatDate, todayIndex } from "./timeline";
 import { ChoiceModal, ConfirmModal, PickModal } from "./modals";
 import { obsidianTagColor, toHex } from "./colors";
 import { jsonObject } from "./ai";
+import { validMacro } from "./report";
 import { checkAi } from "./ai-client";
 import { pickColor } from "./popover";
 import { t as tr, statusGroupLabel } from "./i18n";
@@ -195,12 +196,25 @@ export interface GanttSettings {
     interrupts: string; // links from urgent work to the tasks it interrupted
     completed: string; // the day the task entered the Completed group (written with the status)
     deviation: string;
+    planned: string; // the due date before the first extension (written with the date change)
+    extensions: string; // how many times the due date was moved later once under way (written with the date change)
     blocker: string; // why it is blocked (only while in the Deferred group; cleared on leaving it)
+    blockedSince: string; // the day it entered the Deferred group (written with the status; cleared on leaving it)
   };
 }
 
 // this device's user name (for "My work"; per device, never synced)
 export const ME_KEY = "task-gantt-me";
+
+// team lead tools, per device like the name: settings copied to the team's computers never switch them on there
+export const LEAD_KEY = "task-gantt-lead";
+export const REPORT_FOLDER_KEY = "task-gantt-report-folder";
+export const CONFLUENCE_KEY = "task-gantt-confluence-macro";
+export const isLead = (app: App): boolean => app.loadLocalStorage(LEAD_KEY) === true;
+export const localText = (app: App, key: string): string => {
+  const v = app.loadLocalStorage(key);
+  return typeof v === "string" ? v.trim() : "";
+};
 
 // the AI server's key, in Obsidian's SecretStorage (the OS keychain): data.json travels through sync and backups. Clearing writes "" (no delete API)
 const AI_KEY = "task-gantt-ai-key";
@@ -337,7 +351,10 @@ export const DEFAULT_SETTINGS: GanttSettings = {
     interrupts: "interrupts",
     completed: "completed",
     deviation: "deviation",
+    planned: "planned",
+    extensions: "extensions",
     blocker: "blocker",
+    blockedSince: "blockedSince",
   },
 };
 
@@ -601,6 +618,27 @@ export class GanttSettingTab extends PluginSettingTab {
   private ctlMe(setting: Setting): void {
     const app = this.plugin.app;
     setting.addText((t) => t.setValue((app.loadLocalStorage(ME_KEY) as string | null) ?? "").onChange((v) => app.saveLocalStorage(ME_KEY, v.trim() || null)));
+  }
+
+  // team lead tools on this computer (local storage too): the switch redraws open boards, since it adds a layout and a cue
+  private ctlLead(setting: Setting): void {
+    const app = this.plugin.app;
+    setting.addToggle((t) => t.setValue(isLead(app)).onChange((on) => {
+      app.saveLocalStorage(LEAD_KEY, on || null);
+      this.plugin.redrawBoards();
+    }));
+  }
+  private ctlLocalText(setting: Setting, key: string, placeholder: string, invalid?: (v: string) => string): void {
+    const app = this.plugin.app;
+    setting.addText((t) => {
+      t.setPlaceholder(placeholder).setValue(localText(app, key));
+      t.inputEl.addEventListener("change", () => {
+        const v = t.getValue().trim();
+        const why = v ? invalid?.(v) : "";
+        if (why) return void (new Notice(why), t.setValue(localText(app, key)));
+        app.saveLocalStorage(key, v || null);
+      });
+    });
   }
 
   private ctlCardView(setting: Setting): void {
@@ -1160,14 +1198,6 @@ export class GanttSettingTab extends PluginSettingTab {
     const cfWarnings = this.customFieldWarnings();
 
     const items: SettingDefinitionItem[] = [
-      { name: "Board facts file", desc: "Optional vault-relative JSON path for your local assistant. Leave blank to turn it off.", render: x => x.addText(t => {
-        t.setValue(s.aiDataFile).setPlaceholder(".task-gantt/board.json");
-        t.inputEl.addEventListener("change", () => {
-          const value = t.getValue().trim();
-          if (value && !validFactsPath(value)) { new Notice("Choose a vault-relative .json path."); t.setValue(s.aiDataFile); return; }
-          s.aiDataFile = value; this.save();
-        });
-      }) },
       { name: tr().setDefaultFolderName, desc: tr().setDefaultFolderDesc, render: (x) => this.ctlRootFolder(x) },
       { name: tr().setRecurseName, desc: tr().setRecurseDesc, render: (x) => this.ctlRecurse(x) },
       { name: tr().setTemplateName, desc: tr().setTemplateDesc, render: (x) => this.ctlTemplate(x) },
@@ -1183,6 +1213,16 @@ export class GanttSettingTab extends PluginSettingTab {
         name: tr().setProgressLineColorName,
         desc: tr().setProgressLineColorDesc,
         render: (x) => this.ctlProgressLineColor(x),
+      },
+      // team lead tools: per computer, so a settings file shared with the team never turns them on there
+      {
+        type: "group",
+        heading: tr().setLeadHeading,
+        items: [
+          { name: tr().setLeadName, desc: tr().setLeadDesc, render: (x) => this.ctlLead(x) },
+          { name: tr().setReportFolderName, desc: tr().setReportFolderDesc, render: (x) => this.ctlLocalText(x, REPORT_FOLDER_KEY, "Rooms/Manager/Reports", (v) => (/^\/|(^|\/)\.\.?(\/|$)|[\\:*?"<>|]/.test(v) ? "Use a folder path inside the vault, like Rooms/Manager/Reports." : "")) },
+          { name: tr().setConfluenceName, desc: tr().setConfluenceDesc, render: (x) => this.ctlLocalText(x, CONFLUENCE_KEY, "rtl", (v) => (validMacro(v) ? "" : "A macro name is letters, digits, - and _ (like rtl).")) },
+        ],
       },
       // automatic status by date (right after the general settings, easy to find)
       {
@@ -1310,6 +1350,15 @@ export class GanttSettingTab extends PluginSettingTab {
           { name: tr().setAiBodyName, desc: tr().setAiBodyDesc, visible: () => this.showAiAdvanced(), render: (x) => this.ctlAiArea(x, "body", '{"max_tokens": 2048}') },
           { name: tr().setAiHeadersName, desc: tr().setAiHeadersDesc, visible: () => this.showAiAdvanced(), render: (x) => this.ctlAiArea(x, "headers", '{"api-key": "{key}"}') },
           { name: tr().setAiTimeoutName, desc: tr().setAiTimeoutDesc, visible: () => this.showAiAdvanced(), render: (x) => this.ctlAiTimeout(x) },
+          // the facts file a local assistant reads (the team lead sets it on their own computer): with the assistant, not first on the page
+          { name: "Board facts file", desc: "Optional vault-relative JSON path for your local assistant. Leave blank to turn it off.", render: x => x.addText(t => {
+            t.setValue(s.aiDataFile).setPlaceholder(".task-gantt/board.json");
+            t.inputEl.addEventListener("change", () => {
+              const value = t.getValue().trim();
+              if (value && !validFactsPath(value)) { new Notice("Choose a vault-relative .json path."); t.setValue(s.aiDataFile); return; }
+              s.aiDataFile = value; this.save();
+            });
+          }) },
         ],
       },
       {

@@ -2,7 +2,7 @@
 
 import { Notice, Platform, TFile, TFolder } from "obsidian";
 import type GanttPlugin from "../main";
-import { collectTasks, combineDateTime, parseStored, readBody } from "../model";
+import { collectTasks, combineDateTime, parseStored, readBody, recordExtension } from "../model";
 import { Task } from "../types";
 import { t as tr } from "../i18n";
 import { GcalApiError, GEvent, deleteEvent, insertEvent, listEvents, patchEvent } from "./api";
@@ -89,6 +89,7 @@ async function writeRemoteDates(
   const k = plugin.settings.keys;
   const tz = plugin.settings.tz;
   await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    recordExtension(fm, plugin.settings, d.end); // a due date moved later in the calendar is an extension too
     fm[k.end] = combineDateTime(d.end, d.endTime, tz);
     if (keepMilestone) {
       delete fm[k.start]; // a milestone keeps only the due date

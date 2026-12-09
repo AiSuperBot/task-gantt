@@ -11,6 +11,7 @@ export function getAllTags() {
 }
 // stubs for UI helpers columns.ts imports; tests never paint
 export function setIcon() {}
+export class Notice {}
 export function getIconIds() {
   return [];
 }

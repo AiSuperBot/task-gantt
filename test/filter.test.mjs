@@ -186,10 +186,18 @@ check("next to start: earliest start after today; today, past and undated don't 
 // the counts headings and the report show
 check("open counts: all, in progress (the started status), blocked, overdue, urgent", openCounts([cur, held, late, other], ST, OCT1, "doing").join() === "4,3,1,1,1");
 check("open counts: nothing is in progress without a started status", openCounts([cur, other], ST, OCT1, undefined)[1] === 0);
+// a Kanban task with a step in its Blocked lane needs attention like blocked work, whatever its own status; finished work never does
+check("a step held up counts as blocked", exceptionsOf({ ...cur, stuck: 1 }, ST, OCT1, new Set(), NONE).join() === "blocked" && attentionOf({ ...cur, stuck: 2 }, ST, OCT1).join() === "blocked"
+  && openCounts([{ ...cur, stuck: 1 }, held, other], ST, OCT1, "doing")[2] === 2 && exceptionsOf({ ...cur, stuck: 1, status: "done" }, ST, OCT1, new Set(), NONE).length === 0);
 
 // a filter with nothing chosen yet filters nothing
 check("an 'is' filter with no value yet doesn't blank the board", names(applyFilters(ALL, [cat("status", "is", [])], "all", STATUSES, TODAY)) === names(ALL));
 check("in 'any' mode an empty name filter doesn't let everything through", names(applyFilters(ALL, [{ kind: "text", op: "contains", value: " " }, cat("status", "is", ["done"])], "any", STATUSES, TODAY)) === "Beta");
+
+// Detail: missing while the note is still empty (the board marks it when it reads the notes); unread notes never match
+const bare = { ...ALL[0], bare: true };
+check("detail is missing: an empty note matches, a written one or an unread one doesn't",
+  matchFilter(bare, cat("detail", "is", ["missing"]), STATUSES, TODAY) && !matchFilter({ ...bare, bare: false }, cat("detail", "is", ["missing"]), STATUSES, TODAY) && !matchFilter(ALL[0], cat("detail", "is", ["missing"]), STATUSES, TODAY));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

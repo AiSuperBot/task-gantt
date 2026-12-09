@@ -41,9 +41,13 @@ export interface Task {
   interrupts?: string[]; // tasks this urgent work interrupted (resolved paths; written by "Mark as urgent")
   priority?: string; // priority (urgent / expedite / דחוף = urgent interrupting work)
   status?: string; // a StatusDef.id
+  noteStatus?: string; // the status its note holds, when its steps make it read as started instead (a kanban; see `moved`)
   completed?: string; // the day it entered the Completed group, YYYY-MM-DD (absent: unknown)
-  deviation?: string; // retained after a late task is completed
+  deviation?: string; // why it slipped (asked only once it has: overdue, extended or finished after its plan); kept after it is finished
+  planned?: string; // the due date before its first extension, YYYY-MM-DD (absent: never extended, so its due date is the plan)
+  extensions?: number; // how many times its due date was moved later once the work was under way
   blocker?: string; // what it is waiting for (while in the Deferred group)
+  blockedSince?: string; // the day it entered the Deferred group, YYYY-MM-DD (absent: unknown)
   // assignees (multi-valued; frontmatter may hold one value or a list)
   assignees: string[];
   kind: TaskKind; // note, kanban or canvas
@@ -52,11 +56,14 @@ export interface Task {
   progress?: number; // 0-100
   // a kanban's cards (checked, all); when it has cards, progress is worked out from them
   cards?: { done: number; total: number };
+  moved?: boolean; // a kanban's steps have started (one ticked, or an open one past the not-started lanes): it reads as started
+  stuck?: number; // a kanban's open cards in a lane named like a Deferred status (Blocked): it needs attention like blocked work
   milestone: boolean;
   parent?: string; // resolved parent task path
   tags: string[]; // tags (without #, frontmatter + inline)
   // custom field values keyed by CustomField.id; unset fields are absent
   custom: Record<string, CustomValue>;
+  bare?: boolean; // its note is still empty (only headings, comments, empty steps); read by the board only when something needs it
 }
 
 // ── custom fields: user-declared frontmatter keys, shown as table columns ──
@@ -101,7 +108,7 @@ export interface DateFilterItem {
 }
 
 // ── category filter ──
-export type CategoryField = "status" | "statusGroup" | "assignee" | "tag" | "attention"; // attention = blocked / overdue / urgent
+export type CategoryField = "status" | "statusGroup" | "assignee" | "tag" | "attention" | "detail"; // attention = blocked / overdue / urgent; detail = missing while the note is still empty
 // is / is not / is empty / is not empty
 export type CategoryOp = "is" | "isNot" | "empty" | "notEmpty";
 export interface CategoryFilter {
@@ -158,7 +165,7 @@ export interface GanttViewState {
 }
 
 // the timeline (table + Gantt), the board (cards in one column per status) or the team (one card per person)
-export type Layout = "timeline" | "board" | "team";
+export type Layout = "timeline" | "board" | "team" | "insights"; // insights: team lead tools only
 
 export const VIEW_TYPE_GANTT = "task-gantt-view";
 // Fit = auto-scale to the pane width

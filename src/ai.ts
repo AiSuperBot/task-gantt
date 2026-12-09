@@ -406,6 +406,7 @@ function row(b: AiBoard, t: Task): Record<string, unknown> {
   const r: Record<string, unknown> = { task: t.name, project: projectOf(t) || undefined, assignees: t.assignees.map(linkLabel), status: statusLabel(b, t.status) || undefined, start: anchorStart(t), end: anchorEnd(t), when: when(b, t) };
   if (t.progress) r.progress = `${t.progress}%`;
   if (t.deviation) r.deviation = t.deviation;
+  if (t.extensions) Object.assign(r, { planned_due: t.planned, due_extended: t.extensions }); // so "what keeps slipping?" has an answer
   if (t.blocker) r.blocker = t.blocker;
   const att = b.attention(t);
   if (att.length) r.attention = att;

@@ -1,4 +1,4 @@
-import { setIcon } from "obsidian";
+import { Notice, setIcon } from "obsidian";
 // table column definitions: label, width, sorting, painting and inline editing in one place
 import type { BoardContext } from "./board";
 import type { GanttSettings } from "./settings";
@@ -13,7 +13,7 @@ import {
   parseCustomInput,
 } from "./model";
 import { formatDate, dayIndex, dayToStr, todayIndex } from "./timeline";
-import { autoStatusTargets, endForDuration, parseDuration, scheduleOptions, taskDuration, workdaysBetween } from "./schedule";
+import { autoStatusTargets, endForDuration, keptBySteps, parseDuration, scheduleOptions, taskDuration, workdaysBetween } from "./schedule";
 import { linkLabel } from "./links";
 import { besideHeading } from "./filter";
 import { handleLinkClick, renderLinkValue } from "./linkui";
@@ -236,7 +236,7 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     editAria: () => tr().editTags,
   },
   {
-    kind: "cell", id: "deviation", label: () => "Deviation", width: 170, optional: true,
+    kind: "cell", id: "deviation", label: () => tr().fieldDeviation, width: 170, optional: true,
     sortKey: t => (t.deviation ?? "").toLowerCase(),
     paint: (_ctx, cell, row) => { cell.createSpan({ cls: "ogantt-td-text", text: row.task!.deviation ?? "" }); },
     edit: (ctx, cell, row) => {
@@ -530,7 +530,10 @@ function editStatus(ctx: BoardContext, cell: HTMLElement, t: Task): void {
     if (settled) return;
     settled = true;
     sel.dataset.done = "1"; // a finished edit doesn't hold the board's reload
-    if (!save || sel.value === (t.status ?? "")) {
+    // a Kanban task whose steps have started stays started: say why instead of writing a status that changes nothing on screen
+    const kept = save ? keptBySteps(t, sel.value, ctx.settings.statuses, ctx.settings.autoStatus) : undefined;
+    if (kept !== undefined) new Notice(tr().statusBySteps(kept));
+    if (!save || kept !== undefined || sel.value === (t.status ?? "")) {
       paintStatus(ctx, cell, t);
       return;
     }

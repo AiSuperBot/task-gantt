@@ -2,7 +2,8 @@ import { App, CachedMetadata, TFile, TFolder, getAllTags, normalizePath } from "
 import { GanttSettings } from "./settings";
 import { fmList, fmText, isBareLink, linkLabel } from "./links";
 import { PALETTE } from "./colors";
-import { fixedOffset } from "./timeline";
+import { dayIndex, dayToStr, fixedOffset, todayIndex } from "./timeline";
+import { autoStatusTargets } from "./schedule";
 import { Task, TaskKind, Row, Dep, DepType, StatusDef, StatusGroup, CustomField, CustomFieldType, CustomValue } from "./types";
 
 // ── status groups ──
@@ -238,13 +239,14 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
 
   const k = settings.keys;
   const fields = validCustomFields(settings);
+  const { started, notStarted } = autoStatusTargets(settings.statuses, settings.autoStatus);
   const rawAfter = new Map<string, string[]>(); // raw after entries
   const rawInterrupts = new Map<string, string[]>(); // raw interrupts entries
   const rawParent = new Map<string, string>(); // raw parent link
   const tasks: Task[] = files.flatMap<Task>((file) => {
     const cache = app.metadataCache.getFileCache(file);
     const fm = cache?.frontmatter ?? {};
-    if (fm.kind === "task-gantt/actual") return [];
+    if (typeof fm.kind === "string" && fm.kind.startsWith("task-gantt/")) return []; // the plugin's own notes: facts, saved reports
     // merge frontmatter + inline tags, strip #, dedupe
     const tags = cache ? [...new Set((getAllTags(cache) ?? []).map((x) => x.replace(/^#/, "")))] : [];
     // folder chain relative to the scope (without filename)
@@ -281,8 +283,15 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
     const canvas = cv ? resolveLink(app, cv, file.path) : null;
     const kind: TaskKind = fm["kanban-plugin"] ? "kanban" : canvas?.extension === "canvas" ? "canvas" : "note";
     // a kanban's progress is the share of checked cards, counted by kanbanLanes, the same rule the detail panel's lanes use
-    const all = kind === "kanban" ? kanbanLanes(cache).flatMap((l) => l.cards) : [];
+    const lanes = kind === "kanban" ? kanbanLanes(cache) : [];
+    const all = lanes.flatMap((l) => l.cards);
     const cards = all.length ? { done: all.filter((c) => c.done).length, total: all.length } : undefined;
+    // its steps also say whether the work has started and whether one of them is held up. A Kanban task still in a not-started status whose
+    // steps have moved reads as started: its people work on the steps, and nobody sets the status a second time (the note keeps its own word)
+    const signs = stepSigns(lanes, settings.statuses, notStarted);
+    const stored = fm[k.status] != null ? String(fm[k.status]) : undefined;
+    const moved = kind === "kanban" && (signs.moved || kanbanArchived(cache));
+    const reads = stored && started && moved && notStarted.includes(stored) ? started : stored;
     return {
       path: file.path,
       name: file.basename,
@@ -293,16 +302,22 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
       endTime: pe?.time,
       endFilled: endFilled || undefined,
       priority: fmText(fm[k.priority]) || undefined,
-      status: fm[k.status] != null ? String(fm[k.status]) : undefined,
+      status: reads,
+      noteStatus: reads !== stored ? stored : undefined,
       completed: parseStored(fm[k.completed], settings.tz)?.date,
       deviation: fmText(fm[k.deviation]) || undefined,
+      planned: parseStored(fm[k.planned], settings.tz)?.date,
+      extensions: timesOf(fm[k.extensions]) || undefined,
       blocker: fmText(fm[k.blocker]) || undefined,
+      blockedSince: parseStored(fm[k.blockedSince], settings.tz)?.date,
       assignees: fmList(fm[k.assignee]),
       kind,
       canvas: kind === "canvas" ? canvas?.path : undefined,
       deps: [] as Dep[],
       progress: cards ? cardProgress(cards.done, cards.total) : finite(parseFloat(String(fm[k.progress] ?? ""))), // "50%" reads as 50; not a number reads as none
       cards,
+      moved: moved || undefined,
+      stuck: signs.stuck.length || undefined,
       milestone,
       parent: undefined,
       tags,
@@ -484,6 +499,59 @@ export function buildRows(
   return rows;
 }
 
+// a count kept in frontmatter (a positive whole number; anything else reads as none)
+function timesOf(v: unknown): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+// a due date moved later while the work is under way is an extension: the first keeps the due date it replaced as the planned one, and each
+// one is counted. Under way: a status past the not-started ones, or past its first day (its start, else its due date). Moving dates before
+// that, or on the day the work begins (when a new task gets its real dates), is planning and records nothing; so does pulling a date in
+export function extension(
+  was: { start?: string; end?: string; status?: string; planned?: string; extensions?: number },
+  end: string | undefined,
+  notStarted: string[],
+  today: string
+): { planned: string; extensions: number } | null {
+  if (!was.end || !end || end <= was.end) return null;
+  const started = !!was.status && !notStarted.includes(was.status);
+  if (!started && (was.start ?? was.end) >= today) return null;
+  return { planned: was.planned ?? was.end, extensions: (was.extensions ?? 0) + 1 };
+}
+
+// record the extension a new due date makes (see extension), in the same write as the date, so every computer reads the same record. Call
+// it inside a frontmatter write, before the dates change; `end` is the new due date (a stored value or a day)
+export function recordExtension(fm: Record<string, unknown>, settings: GanttSettings, end: unknown): void {
+  const k = settings.keys;
+  const tz = settings.tz;
+  const was = {
+    start: parseStored(fm[k.start], tz)?.date,
+    end: parseStored(fm[k.end], tz)?.date,
+    status: fm[k.status] != null ? String(fm[k.status]) : undefined,
+    planned: parseStored(fm[k.planned], tz)?.date,
+    extensions: timesOf(fm[k.extensions]),
+  };
+  const rec = extension(was, parseStored(end, tz)?.date, autoStatusTargets(settings.statuses, settings.autoStatus).notStarted, dayToStr(todayIndex(undefined, tz)));
+  if (!rec) return;
+  fm[k.planned] = rec.planned;
+  fm[k.extensions] = rec.extensions;
+}
+
+// write a task's start and due date as stored values (undefined removes one; `end` null leaves the due date as it is), in one write with the
+// extension it makes
+export async function writeSpan(app: App, settings: GanttSettings, path: string, start: string | undefined, end: string | undefined | null): Promise<void> {
+  const k = settings.keys;
+  await app.fileManager.processFrontMatter(noteAt(app, path), (fm: Record<string, unknown>) => {
+    if (end !== null) recordExtension(fm, settings, end);
+    if (start) fm[k.start] = start;
+    else delete fm[k.start];
+    if (end === null) return;
+    if (end) fm[k.end] = end;
+    else delete fm[k.end];
+  });
+}
+
 // write back start/end into frontmatter
 export async function writeDates(
   app: App,
@@ -496,6 +564,8 @@ export async function writeDates(
   const file = noteAt(app, path);
   const k = settings.keys;
   await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    // the extension first, while the note still holds the old dates (a task with no due date that is moved gets none, so makes none)
+    if (milestone || fm[k.end] != null || start !== end) recordExtension(fm, settings, end);
     // carry the displayed time-of-day over to the new date (re-normalizing the offset to the configured tz)
     const ts = parseStored(fm[k.start], settings.tz)?.time;
     const te = parseStored(fm[k.end], settings.tz)?.time;
@@ -515,13 +585,16 @@ export async function writeDates(
 // set the status; entering the Completed group records the day, moving between completed statuses keeps it and leaving clears it. It is
 // the same write, so every computer reads the same day (a file's modified time is when sync delivered it). Leaving the Deferred group
 // clears the blocker reason too: once unblocked, it no longer says anything true. A reason on a note that wasn't deferred (written by
-// hand or by another tool) is not this write's to remove
-export function applyStatus(fm: Record<string, unknown>, keys: { status: string; completed: string; blocker: string }, statuses: StatusDef[], id: string | undefined, today: string): void {
+// hand or by another tool) is not this write's to remove. Entering the Deferred group records that day as well (how long a blocker has
+// been open is what a team lead and their manager act on); it stays while the task stays deferred and goes when it leaves
+export function applyStatus(fm: Record<string, unknown>, keys: { status: string; completed: string; blocker: string; blockedSince: string }, statuses: StatusDef[], id: string | undefined, today: string): void {
   const before = statusGroupOf(statuses, fm[keys.status] == null ? undefined : String(fm[keys.status]));
   const was = before === "completed";
   if (id) fm[keys.status] = id;
   else delete fm[keys.status];
   if (before === "deferred" && statusGroupOf(statuses, id) !== "deferred") delete fm[keys.blocker];
+  if (statusGroupOf(statuses, id) !== "deferred") delete fm[keys.blockedSince];
+  else if (before !== "deferred") fm[keys.blockedSince] = today;
   if (statusGroupOf(statuses, id) !== "completed") delete fm[keys.completed];
   else if (!was || fm[keys.completed] == null) fm[keys.completed] = today;
 }
@@ -602,6 +675,58 @@ export function bodyOf(text: string): string {
 // the leading frontmatter block (an empty "---\n---" too)
 const FRONTMATTER = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/;
 
+// a status line: a line that starts with a date, a list item or not ("2026-12-03 — what moved · next · blocker"); then the words after
+// the dash or colon
+const STATUS_LINE = /^[ \t]*(?:[-*+][ \t]+(?:\[.\][ \t]+)?)?(\d{4}-\d\d-\d\d)(?!\d)[ \t]*(?:[—–\-:·|][ \t]*)?(.*)$/;
+// the section the team keeps them in, in the words it may be named with
+const STATUS_HEADING = /^#{1,6}[ \t]+(?:status|updates?|סטטוס|עדכונים)[ \t]*:?[ \t]*$/i;
+
+// a note nobody has written in yet: under its frontmatter only headings, %% comments %%, empty list items, rules and blank lines. A fresh
+// copy of the team's template reads as bare whatever its headings say, so "Needs detail" works with any template. Status lines say how
+// the work goes, not what it is, so a note holding only those still needs its detail
+export function isBare(text: string): boolean {
+  return bodyOf(text).replace(/%%[\s\S]*?%%/g, "").split(/\r?\n/)
+    .every((l) => STATUS_LINE.test(l) || /^\s*(?:#{1,6}(?:\s.*)?|(?:[-*+]|\d+[.)])(?:\s+\[.\])?|[-*_](?:\s*[-*_]){2,}|>)?\s*$/.test(l));
+}
+
+// the newest status line on or before `today` (YYYY-MM-DD) and its words; of two on one day the upper one (new lines go on top). A later
+// date written in the note is a deadline, not an update
+export function lastStatus(text: string, today: string): { day: string; text: string } | undefined {
+  let last: { day: string; text: string } | undefined;
+  for (const l of bodyOf(text).split(/\r?\n/)) {
+    const [, day, words] = l.match(STATUS_LINE) ?? [];
+    if (day && day <= today && (!last || day > last.day) && dayToStr(dayIndex(day)) === day) last = { day, text: words.trim() };
+  }
+  return last;
+}
+
+// a note with a status line for `day` added ("2026-12-06 — words"): on top of the Status section's dated lines (in their list style), else
+// right under the Status heading, else above the note's first dated line, else at the end. Words on several lines become one line; the
+// frontmatter and the note's line endings stay as they are
+export function addStatusLine(text: string, day: string, words: string): string {
+  const said = words.replace(/\s+/g, " ").trim();
+  if (!said) return text;
+  const front = text.match(FRONTMATTER)?.[0] ?? "";
+  const lines = text.slice(front.length).split(/\r?\n/);
+  const head = lines.findIndex((l) => STATUS_HEADING.test(l));
+  const next = head < 0 ? -1 : lines.findIndex((l, i) => i > head && /^#{1,6}[ \t]/.test(l));
+  const end = next < 0 ? lines.length : next;
+  const first = lines.findIndex((l, i) => i > head && i < end && STATUS_LINE.test(l));
+  const line = (like = "") => `${like.match(/^[ \t]*[-*+][ \t]+/)?.[0] ?? ""}${day} — ${said}`;
+  if (first >= 0) lines.splice(first, 0, line(lines[first]));
+  else if (head >= 0) lines.splice(head + 1, 0, "", line(), ...(lines[head + 1]?.trim() ? [""] : []));
+  else {
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    lines.push(...(lines.length ? [""] : []), line(), "");
+  }
+  return front + lines.join(text.includes("\r\n") ? "\r\n" : "\n");
+}
+
+// add a status line to a task's note
+export async function writeStatusLine(app: App, path: string, day: string, words: string): Promise<void> {
+  await app.vault.process(noteAt(app, path), (text) => addStatusLine(text, day, words));
+}
+
 // a note's text with its body replaced and its frontmatter kept (no blank line added after the frontmatter)
 export function withBody(text: string, body: string): string {
   const m = text.match(FRONTMATTER);
@@ -636,7 +761,8 @@ export async function removeLinkTo(app: App, path: string, key: string, target: 
 }
 
 // create a new task in the folder and return the paths made (the note first); a clashing name gets a counter.
-// A kanban gets one lane per status in the Kanban plugin's format; a canvas gets a same-named .canvas, linked and embedded
+// A kanban gets one lane per status in the Kanban plugin's format, set up for ticking steps: a Completed status's lane ticks the cards dropped
+// in it (Kanban's "**Complete**" mark) and cards show their checkbox. A canvas gets a same-named .canvas, linked and embedded
 export async function createTask(app: App, settings: GanttSettings, folderPath: string, baseName: string, kind: TaskKind = "note"): Promise<string[]> {
   const dir = normalizePath(folderPath || "/");
   const prefix = dir === "/" ? "" : dir + "/";
@@ -648,7 +774,7 @@ export async function createTask(app: App, settings: GanttSettings, folderPath: 
   const md = `${prefix}${name}.md`;
   // caller fills start/end
   if (kind === "kanban") {
-    await app.vault.create(md, `---\nkanban-plugin: board\n---\n\n${settings.statuses.map((s) => `## ${s.label}\n\n`).join("\n")}`);
+    await app.vault.create(md, kanbanText(settings.statuses));
     return [md];
   }
   if (kind !== "canvas") {
@@ -668,6 +794,12 @@ export async function createTask(app: App, settings: GanttSettings, folderPath: 
     throw e;
   }
   return [md, cv.path];
+}
+
+// a new Kanban task's note, as the Kanban plugin writes one (lanes, then its settings block)
+export function kanbanText(statuses: StatusDef[]): string {
+  const lanes = statuses.map((s) => `## ${s.label}\n\n${s.group === "completed" ? "**Complete**\n" : ""}\n\n`).join("");
+  return `---\nkanban-plugin: board\n---\n\n${lanes}\n%% kanban:settings\n\`\`\`\n{"kanban-plugin":"board","show-checkboxes":true}\n\`\`\`\n%%`;
 }
 
 // a new note task's content: a copy of the template note in settings (".md" may be left off); an empty note when there is none or it's missing
@@ -695,7 +827,7 @@ export interface KanbanLane {
 // unchecked card in board order outside completed, deferred and cancelled lanes (lanes that aren't statuses, such as one per phase, are
 // read in order as they are). Cards' blockers and dates aren't read
 export function kanbanStep(lanes: KanbanLane[], statuses: StatusDef[], startedId?: string): { card?: string; stage?: string; now?: boolean } {
-  const statusOf = (title: string) => statuses.find((s) => [s.label, s.id].some((x) => x.trim().toLowerCase() === title.trim().toLowerCase()));
+  const statusOf = (title: string) => laneStatus(statuses, title);
   const first = (pick: (l: KanbanLane) => boolean) => {
     for (const l of lanes.filter(pick)) {
       const c = l.cards.find((x) => !x.done);
@@ -706,6 +838,26 @@ export function kanbanStep(lanes: KanbanLane[], statuses: StatusDef[], startedId
   const now = startedId ? first((l) => statusOf(l.title)?.id === startedId) : undefined;
   if (now) return { ...now, now: true };
   return first((l) => (statusOf(l.title)?.group ?? "active") === "active") ?? {};
+}
+
+// the status a lane is named like (its label or id, as on the boards this plugin creates)
+function laneStatus(statuses: StatusDef[], title: string): StatusDef | undefined {
+  return statuses.find((s) => [s.label, s.id].some((x) => x.trim().toLowerCase() === title.trim().toLowerCase()));
+}
+
+// what a Kanban task's steps say beyond their count. `moved`: a step is ticked, or an open one sits in a lane named like a status past the
+// not-started ones (in progress, blocked, done), so the work has started. `stuck`: the open steps in a lane named like a Deferred status
+// (Blocked), what the task is held up on. Lanes that aren't statuses (one per phase) and a Cancelled lane only count their ticks
+export function stepSigns(lanes: KanbanLane[], statuses: StatusDef[], notStarted: string[]): { moved: boolean; stuck: KanbanLane["cards"] } {
+  const open = (l: KanbanLane) => l.cards.filter((c) => !c.done);
+  const past = (l: KanbanLane) => {
+    const s = laneStatus(statuses, l.title);
+    return !!s && s.group !== "cancelled" && !notStarted.includes(s.id);
+  };
+  return {
+    moved: lanes.some((l) => l.cards.some((c) => c.done) || (past(l) && open(l).length > 0)),
+    stuck: lanes.filter((l) => laneStatus(statuses, l.title)?.group === "deferred").flatMap(open),
+  };
 }
 
 // card text without the Kanban markup: [[a|b]] → b, [[a]] → a, and @{date} @@{time} @[[date]] dropped
@@ -738,7 +890,7 @@ export function kanbanLanes(cache: CachedMetadata | null, text = ""): KanbanLane
   const heads = (cache?.headings ?? []).filter((h) => h.level === 2);
   if (!heads.length) return [];
   const first = heads[0].position.start.line;
-  const end = cache?.sections?.find((x) => x.type === "thematicBreak" && x.position.start.line > first)?.position.start.line ?? Infinity;
+  const end = archiveLine(cache, first);
   const lanes = heads.filter((h) => h.position.start.line < end).map((h) => ({ line: h.position.start.line, title: h.heading.trim(), cards: [] as KanbanLane["cards"] }));
   for (const li of cache?.listItems ?? []) {
     const line = li.position.start.line;
@@ -747,6 +899,19 @@ export function kanbanLanes(cache: CachedMetadata | null, text = ""): KanbanLane
     lanes.filter((l) => l.line < line).pop()?.cards.push({ text: raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").trim(), done: li.task !== undefined && li.task !== " ", line });
   }
   return lanes.map(({ title, cards }) => ({ title, cards }));
+}
+
+// the line the board's archive starts at: the thematic break (***) after the first lane (Infinity without one)
+function archiveLine(cache: CachedMetadata | null, first: number): number {
+  return cache?.sections?.find((x) => x.type === "thematicBreak" && x.position.start.line > first)?.position.start.line ?? Infinity;
+}
+
+// whether the board's archive holds cards: steps were done and put away, so the work has started even when none of the cards left is ticked
+export function kanbanArchived(cache: CachedMetadata | null): boolean {
+  const first = (cache?.headings ?? []).find((h) => h.level === 2)?.position.start.line;
+  if (first === undefined) return false;
+  const end = archiveLine(cache, first);
+  return (cache?.listItems ?? []).some((li) => li.position.start.line > end);
 }
 
 // the note's text with one card checked or unchecked; null when that line no longer holds the same card (the board changed after it was read).
@@ -762,16 +927,28 @@ export function setCardDone(text: string, line: number, card: string, done: bool
 // the day this computer first saw each step ticked: compared with the ticked steps it saw before, newly ticked ones get `today` (a board seen for
 // the first time only sets the baseline). Unticking drops the date; a step gone from view (archived, deleted) keeps it until older than `keepFrom`
 // shortcut: cards with the same label share one date; key by line or block id if boards ever hold duplicate steps
-export type StepsSeen = { done: string[]; on: Record<string, string> };
-export function seeSteps(prev: StepsSeen | undefined, cards: { text: string; done: boolean }[], today: string, keepFrom: string): StepsSeen {
+// It also keeps the board's steps as a fingerprint (`sig`, see stepsSig) and the day this computer first saw them change (`changed`): a step
+// added, edited, moved, ticked or removed is news on the task, as an update is on a plain note
+export type StepsSeen = { done: string[]; on: Record<string, string>; sig?: string; changed?: string };
+export function seeSteps(prev: StepsSeen | undefined, cards: { text: string; done: boolean }[], today: string, keepFrom: string, sig?: string): StepsSeen {
   const done = cards.filter((c) => c.done).map((c) => cardLabel(c.text));
-  if (!prev) return { done, on: {} };
+  if (!prev) return { done, on: {}, sig };
   const open = new Set(cards.filter((c) => !c.done).map((c) => cardLabel(c.text)));
   const was = new Set(prev.done);
   const on: Record<string, string> = {};
   for (const [card, day] of Object.entries(prev.on)) if (day >= keepFrom && !open.has(card)) on[card] = day;
   for (const card of done) if (!was.has(card)) on[card] ??= today;
-  return { done, on };
+  // a board first fingerprinted now (seen before this was kept) only sets the baseline
+  const changed = sig !== undefined && prev.sig !== undefined && prev.sig !== sig ? today : prev.changed;
+  return { done, on, sig: sig ?? prev.sig, changed };
+}
+
+// a board's steps in a short fingerprint: each lane's name, then each step's tick and text as written (a step's date moved is news too)
+export function stepsSig(lanes: KanbanLane[]): string {
+  const s = lanes.map((l) => [l.title.trim(), ...l.cards.map((c) => `${c.done ? "x" : "-"} ${c.text.replace(/\s+/g, " ").trim()}`)].join("\n")).join("\n\n");
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return `${s.length.toString(36)}.${(h >>> 0).toString(36)}`;
 }
 
 // rename the task file (updates links)
