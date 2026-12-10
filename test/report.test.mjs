@@ -153,9 +153,41 @@ check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health
   check("readShots drops an ask with a malformed day", readShots([{ ...sent, asks: [{ text: "x", since: "3 Dec" }] }])[0].asks.length === 0);
   check("open asks: a report only copied leaves them all open", openAsks(sent).length === 2);
   const note = `## Team\n\n### What I need from you (2)\n- [x] ${FSI}Approve 2 overtime days for Ben${PDI} · open since Thu 26 Nov\n- [ ] ${FSI}Pick the vendor by Sun 13 Dec${PDI}\n`;
-  check("open asks: one ticked in the saved note is closed, the other carried with its first day", JSON.stringify(openAsks(sent, note)) === JSON.stringify([{ text: "Pick the vendor by Sun 13 Dec", since: "2026-12-03" }]));
-  check("open asks: a line gone from the note counts as answered", openAsks(sent, "## Team\n").length === 0);
+  check("open asks: one ticked in the saved note is closed, the other carried with its first day", JSON.stringify(openAsks(sent, new Map([[sent.note, note]]))) === JSON.stringify([{ text: "Pick the vendor by Sun 13 Dec", since: "2026-12-03" }]));
+  check("open asks: only a tick closes one (a line gone or reworded leaves it open, to delete from the draft)", openAsks(sent, new Map([[sent.note, "## Team\n- [ ] Approve 3 overtime days\n"]])).length === 2);
   check("open asks: no report before, nothing to carry", openAsks(undefined).length === 0);
+}
+
+// ── a request is closed once: its whole words, ticked in the first report it was saved in or in the last ──
+{
+  const box = (on, text, since = "") => `- [${on ? "x" : " "}] ${FSI}${text}${PDI}${since ? ` · ממתינה למענה מאז ${since}` : ""}`;
+  const a = "Approve access";
+  const qa = "Approve access to QA";
+  const week1 = "Reports/Team 2026-11-26.md";
+  const week2 = "Reports/Team 2026-12-03.md";
+  // week two's report carried both from week one's; each keeps the note it was first saved in
+  const shot = { day: "2026-12-03", tasks: [], note: week2, asks: [{ text: a, since: "2026-11-26", note: week1 }, { text: qa, since: "2026-11-26", note: week1 }] };
+  const open = (notes) => openAsks(shot, new Map(Object.entries(notes))).map((x) => x.text).join(" | ");
+  const w2 = (tickA, tickQa) => `### מה נדרש ממך (2)\n${box(tickA, a, "יום ה׳, 26 בנוב׳")}\n${box(tickQa, qa, "יום ה׳, 26 בנוב׳")}\n`;
+  check("closed once: ticked in the original report, while the latest still shows it open", open({ [week1]: `${box(true, a)}\n${box(false, qa)}\n`, [week2]: w2(false, false) }) === qa);
+  check("closed once: ticked in the latest report", open({ [week1]: `${box(false, a)}\n${box(false, qa)}\n`, [week2]: w2(true, false) }) === qa);
+  check("the whole request: ticking the longer one leaves the shorter open", open({ [week1]: `${box(false, a)}\n${box(true, qa)}\n`, [week2]: w2(false, false) }) === a);
+  check("the whole request: a tick typed by hand, without the report's marks, closes only its own", openAsks(shot, new Map([[week2, `- [x] ${a}\n- [ ] ${qa}\n`]])).map((x) => x.text).join() === qa);
+  check("neither ticked: both still open, each with its first day", open({ [week1]: `${box(false, a)}\n${box(false, qa)}\n`, [week2]: w2(false, false) }) === `${a} | ${qa}` && openAsks(shot).every((x) => x.since === "2026-11-26"));
+  check("readShots keeps the note an ask was first saved in", readShots([shot])[0].asks[0].note === week1 && readShots([{ ...shot, asks: [{ text: a, since: "2026-11-26", note: 7 }] }])[0].asks.length === 0);
+  check("moveShots: a renamed reports folder carries each ask's first note", moveShots([shot], "Reports", "Manager room/Reports")[0].asks.every((x) => x.note === "Manager room/Reports/Team 2026-11-26.md"));
+}
+
+// ── a blocker that clears while the work stays overdue is said once ──
+{
+  const before = { day: "2026-11-26", tasks: [t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" }), t("Freed", { end: "2026-11-25", problems: ["blocked", "overdue"] }), t("Late now", { end: "2026-12-30", problems: ["blocked"] })] };
+  const now = { day: "2026-12-03", tasks: [t("Vendor", { end: "2026-11-25", problems: ["overdue"] }), t("Freed", { end: "2026-12-30" }), t("Late now", { end: "2026-12-01", problems: ["overdue"] })] };
+  const list = diffShots(before, now, cal).list;
+  const of = (name) => list.filter((c) => c.path.endsWith(`/${name}.md`));
+  check("unblocked and still overdue: solved, said as a blocker cleared", of("Vendor").length === 1 && of("Vendor")[0].kind === "solved" && of("Vendor")[0].unblocked === true);
+  check("unblocked and on time again: solved as before, with what it needed then", of("Freed").length === 1 && !of("Freed")[0].unblocked && of("Freed")[0].was.join() === "blocked,overdue");
+  check("unblocked but newly overdue: a new problem, not a cleared blocker", of("Late now").length === 1 && of("Late now")[0].kind === "problem");
+  check("said once: the next report, still overdue, has no news of it", diffShots({ ...now, day: "2026-12-03" }, { ...now, day: "2026-12-10" }, cal).list.length === 0);
 }
 
 // ── what changed, when a task is renamed or its blocker changes while it stays overdue ──

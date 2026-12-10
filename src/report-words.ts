@@ -44,6 +44,7 @@ export interface ReportWords {
   changeCount: (kind: ChangeWord, n: number) => string;
   changeGroup: (kind: Exclude<ChangeWord, "done">) => string;
   changeWas: (what: string) => string;
+  changeUnblocked: string; // solved: blocked and overdue then, still overdue now
   changeDue: (from: string, to: string, shift: number) => string;
   changeCancelled: string;
   changeGone: string;
@@ -56,12 +57,12 @@ const tasks = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 const HE: ReportWords = {
   lang: "he",
-  health: { onTrack: "במסלול", atRisk: "בסיכון", offTrack: "בחריגה" },
+  health: { onTrack: "כמתוכנן", atRisk: "בסיכון", offTrack: "בחריגה מהתכנון" },
   was: (h) => `קודם: ${h}`,
   asks: "מה נדרש ממך",
-  asksNone: "שום דבר הפעם.",
-  asked: (d) => `פתוח מאז ${d}`,
-  attention: "דורש תשומת לב",
+  asksNone: "אין בקשות השבוע",
+  asked: (d) => `ממתינה למענה מאז ${d}`,
+  attention: "לתשומת לב",
   task: "משימה",
   people: "אחראים",
   reason: "סיבה",
@@ -73,8 +74,8 @@ const HE: ReportWords = {
   progress: "התקדמות",
   status: "מצב",
   openCounts: (o, r, b, l, u) => [tasks(o, "פתוחה", "פתוחות"), r ? `${r} בביצוע` : "", b ? tasks(b, "חסומה", "חסומות") : "", l ? `${l} באיחור` : "", u ? tasks(u, "דחופה", "דחופות") : ""].filter(Boolean).join(" · "),
-  sprint: (d, n, done, total) => `יום ${d} מתוך ${n} · ${done} מתוך ${total} הושלמו`,
-  steps: (d, t) => `${d} מתוך ${t} צעדים בוצעו`,
+  sprint: (d, n, done, total) => `יום ${d} מתוך ${n} · משימות שהושלמו: ${done} מתוך ${total}`,
+  steps: (d, t) => `צעדים שהושלמו: ${d} מתוך ${t}`,
   late: (n) => `באיחור של ${workdays(n)}`,
   extended: (n) => (n === 1 ? "הוארך פעם אחת" : n === 2 ? "הוארך פעמיים" : `הוארך ${n} פעמים`),
   planned: (d) => `תוכנן ל־${d}`,
@@ -101,6 +102,7 @@ const HE: ReportWords = {
   },
   changeGroup: (k) => ({ problem: "בעיות חדשות", solved: "נפתרו", moved: "תאריכים שזזו", added: "נוספו", dropped: "ירדו" })[k],
   changeWas: (w) => `היה: ${w}`,
+  changeUnblocked: "החסימה הוסרה · המשימה עדיין באיחור",
   // the arrow points from the first date to the second in a right-to-left line
   changeDue: (from, to, n) => `יעד ${from} ← ${to}${n ? ` (${n > 0 ? "+" : "−"}${workdays(Math.abs(n))})` : ""}`,
   changeCancelled: "בוטלה",
@@ -150,6 +152,7 @@ export function reportWords(lang: ReportLang): ReportWords {
     changeCount: s.changeCount,
     changeGroup: s.changeGroup,
     changeWas: s.changeWas,
+    changeUnblocked: s.changeUnblocked,
     changeDue: s.changeDue,
     changeCancelled: s.changeCancelled,
     changeGone: s.changeGone,

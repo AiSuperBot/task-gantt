@@ -252,6 +252,7 @@ interface Strings {
   changeCount: (kind: ChangeWord, n: number) => string;
   changeGroup: (kind: Exclude<ChangeWord, "done">) => string;
   changeWas: (what: string) => string;
+  changeUnblocked: string; // solved: blocked and overdue then, still overdue now
   changeDue: (from: string, to: string, shift: number) => string;
   changeCancelled: string;
   changeGone: string;
@@ -1068,6 +1069,7 @@ const STRINGS: Strings = {
     }
   },
   changeWas: (w) => `was ${w}`,
+  changeUnblocked: "blocker cleared · still overdue",
   changeDue: (from, to, n) => `due ${from} → ${to}${n ? ` (${n > 0 ? "+" : "−"}${Math.abs(n)} ${Math.abs(n) === 1 ? "workday" : "workdays"})` : ""}`,
   changeCancelled: "cancelled",
   changeGone: "no longer on the board",

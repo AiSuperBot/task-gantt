@@ -21,10 +21,11 @@ export interface ShotTask {
   problems: string[]; // what needed attention then: blocked, overdue, urgent
   blocker?: string; // what blocked work waited for then
 }
-// something the leader asked the manager, and the day it was first asked (kept while it stays open)
+// something the leader asked the manager, the day it was first asked, and the first report it was saved in (kept while it stays open)
 export interface Ask {
   text: string;
   since: string;
+  note?: string;
 }
 // a report as sent (copied or saved): its day, the health picked, the board's tasks, what it asked, and the note it was saved as
 export interface ReportShot {
@@ -48,28 +49,34 @@ export function readShots(v: unknown): ReportShot[] {
     const tasks = (s.tasks as ShotTask[]).filter((t) => t && typeof t.path === "string" && typeof t.name === "string" && typeof t.project === "string" &&
       strings(t.people) && GROUPS.includes(t.group) && [t.end, t.done].every((d) => d === undefined || (typeof d === "string" && DAY.test(d))) && strings(t.problems) &&
       (t.blocker === undefined || typeof t.blocker === "string"));
-    const asks = Array.isArray(s.asks) ? (s.asks as Ask[]).filter((a) => a && typeof a.text === "string" && typeof a.since === "string" && DAY.test(a.since)) : undefined;
+    const asks = Array.isArray(s.asks) ? (s.asks as Ask[]).filter((a) => a && typeof a.text === "string" && typeof a.since === "string" && DAY.test(a.since) &&
+      (a.note === undefined || typeof a.note === "string")) : undefined;
     return [{ day: s.day, health: HEALTHS.includes(s.health) ? s.health : undefined, tasks, ...(asks ? { asks } : {}), ...(typeof s.note === "string" ? { note: s.note } : {}) }];
   });
 }
 
 // the reports kept after a note or folder is renamed from `from` to `to`: the tasks under it keep being the same tasks (a rename isn't
-// dropped plus added), and so does the note a report was saved as. Undefined when nothing moved
+// dropped plus added), and so do the notes reports and asks were saved in. Undefined when nothing moved
 export function moveShots(shots: ReportShot[], from: string, to: string): ReportShot[] | undefined {
-  const under = (p: string) => p === from || p.startsWith(from + "/");
+  const under = (p?: string) => p !== undefined && (p === from || p.startsWith(from + "/"));
   const move = (p: string) => (under(p) ? to + p.slice(from.length) : p);
-  if (!shots.some((s) => s.tasks.some((t) => under(t.path)) || (s.note !== undefined && under(s.note)))) return undefined;
-  return shots.map((s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, path: move(t.path) })), ...(s.note !== undefined ? { note: move(s.note) } : {}) }));
+  if (!shots.some((s) => s.tasks.some((t) => under(t.path)) || under(s.note) || s.asks?.some((a) => under(a.note)))) return undefined;
+  return shots.map((s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, path: move(t.path) })), ...(s.note !== undefined ? { note: move(s.note) } : {}),
+    ...(s.asks ? { asks: s.asks.map((a) => (a.note !== undefined ? { ...a, note: move(a.note) } : a)) } : {}) }));
 }
 
-// the asks still open from a report: all of them, unless it was saved as a note, where an ask stays open only while its line there is
-// unticked (the manager or the leader ticks it once answered; a line gone from the note is taken as answered too). An ask is its text
-export function openAsks(shot: ReportShot | undefined, note?: string): Ask[] {
-  const asks = shot?.asks ?? [];
-  if (note === undefined) return asks;
-  // the report isolates each ask's words (invisible marks around them), which a line read back drops before comparing
-  const open = note.split(/\r?\n/).filter((l) => /^\s*[-*+] \[ \] /.test(l)).map((l) => l.replace(/^\s*[-*+] \[ \] /, "").replace(/[⁦-⁩]/g, ""));
-  return asks.filter((a) => open.some((l) => l.startsWith(a.text)));
+// the asks still open from the last report: all of them, except one ticked (by the leader or the manager, once answered) in the first report
+// it was saved in or in the last one; `notes` holds the text of those that could be read. An ask is its whole text: "Approve access" and
+// "Approve access to QA" are two asks. Only a tick closes one in a note (a line reworded or gone leaves it open, to delete from the draft)
+export function openAsks(shot: ReportShot | undefined, notes: ReadonlyMap<string, string> = new Map()): Ask[] {
+  const ticked = (path?: string) => (path === undefined ? [] : (notes.get(path) ?? "").split(/\r?\n/).flatMap((l) => {
+    const m = /^\s*[-*+] \[[^ \]]\] (.*)$/.exec(l);
+    return m ? [m[1]] : [];
+  }));
+  const plain = (s: string) => s.replace(/[⁦-⁩]/g, "").trim();
+  // the report isolates an ask's words (invisible marks around them, then "open since" outside); a line typed by hand is the ask alone
+  const closes = (line: string, a: Ask) => line.startsWith(FSI + a.text + PDI) || plain(line) === plain(a.text);
+  return (shot?.asks ?? []).filter((a) => ![...ticked(a.note), ...ticked(shot!.note)].some((l) => closes(l, a)));
 }
 
 // the report a new one compares with: the newest sent before today, so a second copy today (after an edit) still compares with that one
@@ -89,6 +96,7 @@ export interface Change {
   path: string;
   kind: "problem" | "solved" | "moved" | "added";
   was?: string[]; // solved: what it needed then
+  unblocked?: boolean; // solved: its blocker cleared while it stays overdue
   from?: string;
   to?: string;
   shift?: number;
@@ -126,8 +134,11 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
     const had = !!p && open(p.group) && p.problems.length > 0;
     // news too while it already had a problem: a kind it didn't have (blocked as well as overdue), or a blocker that is another now
     const worse = had && (t.problems.some((k) => !p!.problems.includes(k)) || (t.problems.includes("blocked") && p!.problems.includes("blocked") && (t.blocker ?? "") !== (p!.blocker ?? "")));
+    // and good news while one stays: blocked and overdue then, no longer blocked but still overdue
+    const unblocked = had && p!.problems.includes("blocked") && p!.problems.includes("overdue") && !t.problems.includes("blocked") && t.problems.includes("overdue");
     if (t.problems.length && (!had || worse)) by.problem.push({ path: t.path, kind: "problem", ...move });
     else if (!t.problems.length && had) by.solved.push({ path: t.path, kind: "solved", was: p!.problems, ...move });
+    else if (unblocked) by.solved.push({ path: t.path, kind: "solved", was: ["blocked"], unblocked: true, ...move });
     else if ("from" in move) by.moved.push({ path: t.path, kind: "moved", ...move });
     else if (!p) by.added.push({ path: t.path, kind: "added" });
   }

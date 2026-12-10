@@ -27,6 +27,10 @@ const english = values.filter(([, v]) => !hebrew(String(v))).map(([k]) => k);
 check(`every Hebrew phrase is in Hebrew${english.length ? ` (not: ${english.join(", ")})` : ""}`, english.length === 0);
 check("the change words cover every kind in Hebrew", ["done", "problem", "solved", "moved", "added", "dropped"].every((k) => hebrew(he.changeCount(k, 2))) && ["problem", "solved", "moved", "added", "dropped"].every((k) => hebrew(he.changeGroup(k))));
 check("a count of one takes the singular (1 פתוחה, 1 הושלמה), more the plural", he.openCounts(1, 0, 1, 0, 1) === "1 פתוחה · 1 חסומה · 1 דחופה" && he.openCounts(3, 1, 2, 1, 2) === "3 פתוחות · 1 בביצוע · 2 חסומות · 1 באיחור · 2 דחופות" && he.changeCount("done", 1) === "1 הושלמה" && he.changeCount("done", 2) === "2 הושלמו");
+check("the health in plain Hebrew", he.health.onTrack === "כמתוכנן" && he.health.atRisk === "בסיכון" && he.health.offTrack === "בחריגה מהתכנון");
+check("the requests: heading, none this week, and one still waiting since its first day", he.asks === "מה נדרש ממך" && he.asksNone === "אין בקשות השבוע" && he.asked("יום ה׳, 3 בדצמ׳") === "ממתינה למענה מאז יום ה׳, 3 בדצמ׳");
+check("exceptions are for attention, counts name what they count first", he.attention === "לתשומת לב" && he.steps(1, 1) === "צעדים שהושלמו: 1 מתוך 1" && he.sprint(8, 10, 3, 13) === "יום 8 מתוך 10 · משימות שהושלמו: 3 מתוך 13");
+check("a blocker cleared while the work stays overdue", he.changeUnblocked === "החסימה הוסרה · המשימה עדיין באיחור" && en.changeUnblocked === "blocker cleared · still overdue");
 check("a due date moved reads from the first date to the second in a right-to-left line", he.changeDue("A", "B", 2).indexOf("A") < he.changeDue("A", "B", 2).indexOf("←") && he.changeDue("A", "B", 2).indexOf("←") < he.changeDue("A", "B", 2).indexOf("B"));
 
 // the interface stays English: Hebrew words are handed to the report, the interface's own strings never change

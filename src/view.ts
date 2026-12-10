@@ -1400,7 +1400,9 @@ export class GanttView extends ItemView {
     };
     const detail = (...xs: string[]) => xs.filter(Boolean).join(" · ");
     const board = this.folder ? this.folder.split("/").pop()! : w.vaultRoot;
-    const doc: ReportDoc = { title: `${board} · ${date(today)}`, headline: headline ? headline.split(/\r?\n/).map(isolate) : [], sections: [] };
+    // the headline as typed: each of its lines is a paragraph of its own, which reads in its own words' direction (isolated, a Hebrew one
+    // would align as a left-to-right line)
+    const doc: ReportDoc = { title: `${board} · ${date(today)}`, headline: headline ? headline.split(/\r?\n/) : [], sections: [] };
     if (health) doc.health = { kind: health, label: w.health[health] + (diff?.health ? ` · ${w.was(w.health[diff.health])}` : "") };
     // decisions and requests first, to tick off once answered; one still open from an earlier report says since when. Nothing asked is said
     // too, so the manager knows no action is expected of them
@@ -1455,7 +1457,7 @@ export class GanttView extends ItemView {
       const t = byPath.get(x.path);
       if (!t) return [];
       const detail = x.kind === "problem" ? [why(t), moved(x)]
-        : x.kind === "solved" ? [w.changeWas((x.was ?? []).map((e) => word[e] ?? e).join(", ")), moved(x)]
+        : x.kind === "solved" ? [x.unblocked ? w.changeUnblocked : w.changeWas((x.was ?? []).map((e) => word[e] ?? e).join(", ")), moved(x)]
         : x.kind === "moved" ? [moved(x) + (t.deviation ? `: ${isolate(t.deviation)}` : "")] : [];
       return [{ text: item(t, detail.filter(Boolean).join(" · ")) }];
     };
@@ -1501,15 +1503,16 @@ export class GanttView extends ItemView {
     const shot = this.reportShot(input.health);
     const doc = this.reportDoc(input, carried, shot);
     const today = dayToStr(this.today());
-    const since = new Map(carried.map((a) => [a.text, a.since]));
-    shot.asks = input.asks.map((text) => ({ text, since: since.get(text) ?? today }));
+    const was = new Map(carried.map((a) => [a.text, a] as const));
+    const asks = input.asks.map((text): Ask => ({ text, since: was.get(text)?.since ?? today, ...(was.get(text)?.note ? { note: was.get(text)!.note } : {}) }));
     let note: string | undefined;
     return {
       markdown: reportMarkdown(doc),
       confluence: reportWiki(doc, localText(this.app, CONFLUENCE_KEY)),
       keep: (saved) => {
         note = saved ?? note;
-        this.remember({ ...shot, ...(note ? { note } : {}) });
+        // an ask first saved in this report keeps this note as its own: a tick there closes it, however many reports carry it
+        this.remember({ ...shot, asks: asks.map((a) => (a.note || !note ? a : { ...a, note })), ...(note ? { note } : {}) });
       },
     };
   }
@@ -1949,9 +1952,14 @@ export class GanttView extends ItemView {
     const before = lastShot(shots, dayToStr(this.today()));
     const latest = [...shots].sort((a, b) => b.day.localeCompare(a.day))[0];
     const folder = isLead(this.app) ? localText(this.app, REPORT_FOLDER_KEY) : "";
-    // a report saved as a note is read for its ticks; one only copied (or whose note is gone) leaves its asks open, to delete once answered
-    const saved = latest?.note ? this.app.vault.getAbstractFileByPath(latest.note) : null;
-    const carried = openAsks(latest, saved instanceof TFile ? await this.app.vault.read(saved) : undefined);
+    // the last report's note and the first note of each of its asks are read for ticks; an ask in no note that can be read (only copied,
+    // or its note gone) stays open, to delete once answered
+    const notes = new Map<string, string>();
+    for (const path of new Set([latest?.note, ...(latest?.asks ?? []).map((a) => a.note)])) {
+      const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
+      if (file instanceof TFile) notes.set(file.path, await this.app.vault.read(file));
+    }
+    const carried = openAsks(latest, notes);
     const attention = this.reportTasks().filter((t) => this.exceptionsOf(t).some((e) => ATTENTION.includes(e)));
     // blocked work without what it waits for, late work without why: the questions the manager would ask first
     const missing = attention.filter((t) => {
