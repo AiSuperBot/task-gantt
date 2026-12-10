@@ -1,8 +1,9 @@
 // confirm dialog for destructive actions, shared by the view and the settings tab; it lives in its
 // own module because importing it from view.ts would cycle back through main.ts into settings.ts
-import { App, Component, FuzzySuggestModal, MarkdownRenderer, Modal, Notice, Platform, ToggleComponent } from "obsidian";
+import { App, Component, FuzzySuggestModal, MarkdownRenderer, Modal, Notice, Platform, ToggleComponent, setIcon } from "obsidian";
 import { t as tr } from "./i18n";
 import type { Health } from "./report";
+import type { ReportLang } from "./report-words";
 
 export interface ConfirmOpts {
   title: string;
@@ -71,29 +72,43 @@ export class ChoiceModal extends Modal {
 
 // the three health words a leader picks from
 export type { Health } from "./report";
-export const HEALTH_LABEL = { onTrack: "healthOnTrack", atRisk: "healthAtRisk", offTrack: "healthOffTrack" } as const;
 
 export type ReportFormat = "markdown" | "confluence";
-// what the leader writes: the health (picked by hand, never by the tool), a headline, what they need from the manager (a line each), and
-// whether to add what changed since the last report
+// what the leader writes: the health (picked by hand, never by the tool), a headline, what they need from the manager (a line each), whether
+// to add what changed since the last report, and the words the report is written in (the interface stays English)
 export interface ReportInput {
   health: Health | "";
   headline: string;
   asks: string[];
   changes: boolean;
+  lang: ReportLang;
+}
+// the report as it goes out, built once: both forms from the same facts, and `keep` making it the next report's baseline (with the note it
+// was saved as), called after each copy or save that worked (the same report each time, so the baseline moves once)
+export interface ReportCapture {
+  markdown: string;
+  confluence: string;
+  keep: (note?: string) => void;
 }
 export interface ReportSetup {
-  build: (input: ReportInput, format: ReportFormat) => string;
+  build: (input: ReportInput) => string; // the preview (Markdown) as it stands
+  capture: (input: ReportInput) => ReportCapture;
   since?: string; // the last report's day in words; without one the changes switch waits for the next report
+  carried?: { texts: string[]; since: string }; // the asks still open from the last report, put in the field, and that report's day
+  missing?: string[]; // attention items without a reason yet, each with who to ask
   saveTo?: string; // the folder Save writes to (team lead tools)
+  save?: (markdown: string, input: ReportInput) => Promise<string>; // writes the note, gives its path
+  open?: (path: string) => void;
   attention?: number; // how many tasks the report lists as needing attention (the evidence beside the health picked)
-  sent: (input: ReportInput, saved: boolean) => Promise<void>; // the report went out: remember it for the next comparison (and write the note)
+  suggest?: (input: ReportInput) => Promise<string>; // a headline from the plan assistant's server, when one is set up
 }
-const PREFS_KEY = "task-gantt-report-prefs"; // the switch and the format, as this computer last left them
+const PREFS_KEY = "task-gantt-report-prefs"; // the switch, the form and the words, as this computer last left them
 
-// the status report: compose on the left (health, headline, what I need), the report exactly as the manager will read it on the right, with
-// the switch that adds what changed since the last report on the preview it changes. Below, one choice of form (Markdown for notes and
-// mail, Confluence wiki markup for a page) and the actions: Copy, and Save to a folder when the team lead tools have one. Ctrl/Cmd+Enter copies
+// the weekly briefing: compose on the left (health, headline, what I need, with the asks still open from last time already in it), the
+// report exactly as the manager will read it on the right, with the switch that adds what changed since the last report on the preview it
+// changes. Below, the report's words (English or Hebrew), its form for a copy (Markdown, or Confluence wiki markup) and the actions: Save to
+// the reports folder, the main one where the team lead tools have one, and Copy. The first of them captures the report and the form stays
+// as captured: every later save, copy or retry sends the same words. Ctrl/Cmd+Enter does the main action
 export class ReportModal extends Modal {
   private shown: Component | null = null; // the preview's render, unloaded before the next one
   constructor(app: App, private setup: ReportSetup) {
@@ -102,10 +117,12 @@ export class ReportModal extends Modal {
   onOpen(): void {
     const s = tr();
     const o = this.setup;
-    const prefs = (this.app.loadLocalStorage(PREFS_KEY) as { changes?: boolean; format?: ReportFormat } | null) ?? {};
+    const prefs = (this.app.loadLocalStorage(PREFS_KEY) as { changes?: boolean; format?: ReportFormat; lang?: ReportLang } | null) ?? {};
     let format: ReportFormat = prefs.format === "confluence" ? "confluence" : "markdown";
+    let lang: ReportLang = prefs.lang === "he" ? "he" : "en";
     let changes = !!o.since && prefs.changes !== false;
-    const keep = () => this.app.saveLocalStorage(PREFS_KEY, { changes: o.since ? changes : prefs.changes, format });
+    const keep = () => this.app.saveLocalStorage(PREFS_KEY, { changes: o.since ? changes : prefs.changes, format, lang });
+    let captured: ReportCapture | null = null;
     this.modalEl.addClass("ogantt-report-modal");
     this.titleEl.setText(s.reportTitle);
     const grid = this.contentEl.createDiv({ cls: "ogantt-report" });
@@ -122,12 +139,41 @@ export class ReportModal extends Modal {
     const options = form.createDiv({ cls: "ogantt-report-health", attr: { role: "group", "aria-labelledby": "ogantt-report-health" } });
     const meaning = form.createDiv({ cls: "ogantt-report-hint ogantt-report-meaning", attr: { "aria-hidden": "true" } });
     const headline = field(s.reportHeadline, s.reportHeadlineHint, 3);
-    const asks = field(s.reportAsks, s.reportAsksHint, 3);
+    // a headline from the same facts, on request only (the plan assistant's server); it lands in the field, to edit like any other words
+    let suggestBtn: HTMLButtonElement | null = null;
+    if (o.suggest) {
+      const row = form.createDiv({ cls: "ogantt-report-suggest" });
+      suggestBtn = row.createEl("button", { cls: "ogantt-report-suggest-btn" });
+      setIcon(suggestBtn.createSpan({ cls: "ogantt-opt-ico", attr: { "aria-hidden": "true" } }), "sparkles");
+      const label = suggestBtn.createSpan({ text: s.reportSuggest });
+      const failed = row.createSpan({ cls: "ogantt-report-hint", attr: { role: "status" } });
+      const b = suggestBtn;
+      b.onclick = async () => {
+        b.disabled = true;
+        label.setText(s.reportSuggesting);
+        failed.setText("");
+        try {
+          headline.value = await o.suggest!(read());
+          render();
+        } catch (e) {
+          failed.setText(s.reportSuggestFailed(e instanceof Error ? e.message : String(e)));
+        } finally {
+          b.disabled = !!captured;
+          label.setText(s.reportSuggest);
+        }
+      };
+    }
+    // the asks: those still open from the last report are in the field already (a line deleted is one answered)
+    const asks = field(s.reportAsks, o.carried ? s.reportCarried(o.carried.texts.length, o.carried.since) : s.reportAsksHint, 3);
+    if (o.carried) asks.value = o.carried.texts.join("\n");
+    // attention items without a reason, named before the report goes out (it isn't held back for them)
+    if (o.missing?.length) form.createDiv({ cls: "ogantt-report-missing", text: s.reportMissing(o.missing.join(", ")), attr: { role: "note" } });
     const read = (): ReportInput => ({
       health,
       headline: headline.value.trim(),
       asks: asks.value.split(/\r?\n/).map((l) => l.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, "")).filter(Boolean),
       changes,
+      lang,
     });
     // the preview's bar: what the preview is, and the switch that adds what changed (it lives on what it changes)
     const bar = side.createDiv({ cls: "ogantt-report-bar" });
@@ -161,7 +207,9 @@ export class ReportModal extends Modal {
       const next = new Component();
       next.load();
       const sheet = createDiv();
-      void MarkdownRenderer.render(this.app, o.build(read(), "markdown"), sheet, "", next).then(() => {
+      // the report reads in its own language's direction; once captured, the preview is the captured report
+      preview.setAttr("dir", lang === "he" ? "rtl" : "ltr");
+      void MarkdownRenderer.render(this.app, captured ? captured.markdown : o.build(read()), sheet, "", next).then(() => {
         if (n !== drawn || !preview.isConnected) return next.unload(); // a newer one is on its way, or the dialog closed
         this.shown?.unload();
         this.shown = next;
@@ -198,54 +246,104 @@ export class ReportModal extends Modal {
       window.clearTimeout(typing);
       typing = window.setTimeout(render, 150);
     });
-    // the footer: the form (one choice, remembered), how to paste it into Confluence, then the actions
+    // the footer: the report's words and its form for a copy (each one choice, remembered), how to paste it into Confluence, then the actions
     const foot = this.contentEl.createDiv({ cls: "ogantt-report-foot" });
-    const as = foot.createDiv({ cls: "ogantt-report-as" });
-    as.createSpan({ cls: "ogantt-report-as-label", text: s.reportCopyAs, attr: { id: "ogantt-report-as" } });
-    const seg = as.createDiv({ cls: "ogantt-seg", attr: { role: "radiogroup", "aria-labelledby": "ogantt-report-as" } });
-    const how = foot.createDiv({ cls: "ogantt-report-how", text: s.reportConfluenceHow });
-    const paint = () => {
-      seg.querySelectorAll<HTMLElement>("button").forEach((b) => {
-        const on = b.dataset.format === format;
+    const choice = <T extends string>(label: string, id: string, options: [T, string][], now: () => T, pick: (v: T) => void) => {
+      const box = foot.createDiv({ cls: "ogantt-report-as" });
+      box.createSpan({ cls: "ogantt-report-as-label", text: label, attr: { id } });
+      const seg = box.createDiv({ cls: "ogantt-seg", attr: { role: "radiogroup", "aria-labelledby": id } });
+      const paintSeg = () => seg.querySelectorAll<HTMLElement>("button").forEach((b) => {
+        const on = b.dataset.value === now();
         b.toggleClass("is-active", on);
         b.setAttr("aria-checked", String(on));
       });
-      how.toggleClass("is-shown", format === "confluence");
+      for (const [value, text] of options) {
+        const b = seg.createEl("button", { text, attr: { role: "radio", "data-value": value, ...(value === "he" ? { lang: "he", dir: "rtl" } : {}) } });
+        b.onclick = () => {
+          pick(value);
+          keep();
+          paintSeg();
+        };
+      }
+      paintSeg();
+      return seg;
     };
-    for (const [f, label] of [["markdown", s.reportMarkdown], ["confluence", s.reportConfluence]] as const) {
-      const b = seg.createEl("button", { text: label, attr: { role: "radio", "data-format": f } });
-      b.onclick = () => {
-        format = f;
-        keep();
-        paint();
-      };
-    }
+    // the words are the report's (the manager's language); a captured report keeps its own
+    const langSeg = choice<ReportLang>(s.reportLang, "ogantt-report-lang", [["en", s.reportLangEn], ["he", s.reportLangHe]], () => lang, (v) => {
+      lang = v;
+      render();
+    });
+    const how = foot.createDiv({ cls: "ogantt-report-how", text: s.reportConfluenceHow });
+    choice<ReportFormat>(s.reportCopyAs, "ogantt-report-as", [["markdown", s.reportMarkdown], ["confluence", s.reportConfluence]], () => format, (v) => {
+      format = v;
+      how.toggleClass("is-shown", format === "confluence");
+    });
+    how.toggleClass("is-shown", format === "confluence");
+    const status = foot.createDiv({ cls: "ogantt-report-status", attr: { role: "status" } });
     const actions = foot.createDiv({ cls: "ogantt-report-actions" });
+    // once captured, nothing on the left can change the report any more
+    const lock = () => {
+      for (const el of [headline, asks]) el.disabled = true;
+      options.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.disabled = true));
+      langSeg.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.disabled = true));
+      toggle.setDisabled(true);
+      if (suggestBtn) suggestBtn.disabled = true;
+    };
+    let saved = false;
+    let saveBtn: HTMLButtonElement | null = null;
     const send = async (save: boolean) => {
-      const input = read();
+      // the first action captures the report; every later one (and a retry after a failure) sends the same
+      const first = !captured;
+      const c = (captured ??= o.capture(read()));
+      if (first) {
+        lock();
+        render();
+      }
       try {
-        if (!save) await this.contentEl.win.navigator.clipboard.writeText(o.build(input, format));
-        await o.sent(input, save);
-        if (!save) new Notice(format === "confluence" ? s.reportCopiedConfluence : s.reportCopied);
-        this.close();
+        if (save) {
+          const path = await o.save!(c.markdown, read());
+          saved = true;
+          c.keep(path);
+          if (saveBtn) saveBtn.disabled = true; // one note per report
+          status.empty();
+          status.appendText(s.reportSentSaved(path) + " ");
+          if (o.open) status.createEl("a", { text: s.exportOpen, href: "#" }).onclick = (e) => {
+            e.preventDefault();
+            o.open!(path);
+          };
+        } else {
+          await this.contentEl.win.navigator.clipboard.writeText(format === "confluence" ? c.confluence : c.markdown);
+          c.keep();
+          new Notice(format === "confluence" ? s.reportCopiedConfluence : s.reportCopied);
+          if (!saved) status.setText(s.reportSentCopied);
+        }
+        done.removeClass("is-hidden");
       } catch (e) {
-        new Notice(String(e)); // never fail silently
+        new Notice(String(e)); // never fail silently; the same report is there to try again
       }
     };
-    if (o.saveTo) {
-      const save = actions.createEl("button", { text: s.reportSave(o.saveTo.split("/").pop()!), attr: { title: o.saveTo } });
-      save.onclick = () => void send(true);
-    }
-    // the main action, with its shortcut beside it
-    const copy = actions.createEl("button", { cls: "mod-cta ogantt-report-copy", attr: { "aria-keyshortcuts": Platform.isMacOS ? "Meta+Enter" : "Control+Enter" } });
+    // Save is the main action where there is a reports folder (the manager reads the note there), else Copy is
+    const main = (b: HTMLButtonElement) => {
+      b.addClass("mod-cta");
+      b.setAttr("aria-keyshortcuts", Platform.isMacOS ? "Meta+Enter" : "Control+Enter");
+      b.createSpan({ cls: "ogantt-kbd", text: Platform.isMacOS ? "⌘↵" : "Ctrl ↵", attr: { "aria-hidden": "true" } });
+    };
+    const copy = actions.createEl("button", { cls: "ogantt-report-copy" });
     copy.createSpan({ text: s.reportCopy });
-    copy.createSpan({ cls: "ogantt-kbd", text: Platform.isMacOS ? "⌘↵" : "Ctrl ↵", attr: { "aria-hidden": "true" } });
     copy.onclick = () => void send(false);
+    if (o.saveTo && o.save) {
+      saveBtn = actions.createEl("button", { cls: "ogantt-report-save", attr: { title: o.saveTo } });
+      saveBtn.createSpan({ text: s.reportSave(o.saveTo.split("/").pop()!) });
+      saveBtn.onclick = () => void send(true);
+      main(saveBtn);
+    } else main(copy);
+    const done = actions.createEl("button", { cls: "ogantt-report-done is-hidden", text: s.reportDone });
+    done.onclick = () => this.close();
     this.scope.register(["Mod"], "Enter", () => {
-      void send(false);
+      if (saveBtn && !saved) void send(true);
+      else void send(false);
       return false;
     });
-    paint();
     render();
     window.setTimeout(() => headline.focus(), 0);
   }

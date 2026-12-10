@@ -33,3 +33,4 @@ docs/agent-team.md
 /test/report.mjs
 /test/insights.mjs
 /test/steps.mjs
+/test/report-words.mjs

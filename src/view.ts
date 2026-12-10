@@ -73,8 +73,9 @@ import {
 } from "./timeline";
 import { distinctColors, hashColor, inkOn, resolveTagColor } from "./colors";
 import { closePopovers, openPopover, paletteInto, pickColor, pickIcon } from "./popover";
-import { ConfirmModal, PickModal, ChoiceModal, ReportModal, Health, HEALTH_LABEL, type ReportFormat, type ReportInput } from "./modals";
-import { diffShots, keepShots, lastShot, readShots, reportMarkdown, reportWiki, type Change, type Changes, type Line, type ReportDoc, type ReportShot } from "./report";
+import { ConfirmModal, PickModal, ChoiceModal, ReportModal, Health, type ReportFormat, type ReportInput } from "./modals";
+import { diffShots, headlinePrompt, keepShots, lastShot, openAsks, readShots, reportMarkdown, reportWiki, type Ask, type Change, type Changes, type Line, type ReportDoc, type ReportShot } from "./report";
+import { reportWords, type ReportWords } from "./report-words";
 import { causesPrompt, insights, type Insight, type Tally, type Unit } from "./insights";
 import { renderReply } from "./ai-view";
 import { aiCall, chatRequest } from "./ai-client";
@@ -123,7 +124,7 @@ const FOLD_DAYS = 14;
 // a work week without a sign of progress makes started work "quiet" (team lead tools)
 const QUIET_WORKDAYS = 5;
 // the reports sent from this computer, per board: the last one is what the next report's changes are measured from
-const SHOTS_KEY = "task-gantt-report-shots";
+export const SHOTS_KEY = "task-gantt-report-shots";
 
 // task-kind icons (plain notes get none)
 const KIND_ICON: Record<TaskKind, string> = { note: "file-text", kanban: "square-kanban", canvas: "layout-dashboard" };
@@ -1349,15 +1350,18 @@ export class GanttView extends ItemView {
   // cards' words (Now, Next, Done since). "Needs attention" is the Attention preset's set (blocked, overdue, urgent), strongest first: what a
   // manager can act on; date clashes and interruptions are the leader's own to sort out. Written as Markdown (a note, a mail; read at a glance
   // in Obsidian) or as Confluence wiki markup
-  statusReport(input: ReportInput, format: ReportFormat = "markdown"): string {
-    const doc = this.reportDoc(input);
+  statusReport(input: ReportInput, format: ReportFormat = "markdown", carried: Ask[] = []): string {
+    const doc = this.reportDoc(input, carried);
     return format === "confluence" ? reportWiki(doc, localText(this.app, CONFLUENCE_KEY)) : reportMarkdown(doc);
   }
 
-  private reportDoc({ health, headline, asks: needs, changes }: ReportInput): ReportDoc {
+  // In the words of `lang` (the interface stays English, whatever happens while building). `carried`: asks still open from an earlier
+  // report, whose first day the report shows; `shot`: the board as this report sees it (one capture for what it says and what is kept)
+  private reportDoc({ health, headline, asks: needs, changes, lang }: ReportInput, carried: Ask[] = [], shot = this.reportShot(health)): ReportDoc {
+    const w = reportWords(lang);
     const { statuses, dateFormat, autoStatus } = this.plugin.settings;
     const today = this.today();
-    const date = (d: string | number) => formatDate(typeof d === "number" ? dayToStr(d) : d, dateFormat);
+    const date = (d: string | number) => formatDate(typeof d === "number" ? dayToStr(d) : d, dateFormat, undefined, lang === "he" ? "he" : undefined);
     const asks = (t: Task) => this.exceptionsOf(t).filter((e) => ATTENTION.includes(e));
     const rank = (t: Task) => {
       const e = asks(t)[0];
@@ -1370,7 +1374,7 @@ export class GanttView extends ItemView {
     const sec = reportSections(tasks, statuses, notStarted, (t) => asks(t).length > 0, from, to);
     // what changed since the last report sent before today, measured against what that report saw
     const before = changes ? lastShot(this.shots(), dayToStr(today)) : undefined;
-    const diff = before && diffShots(before, this.reportShot(health), scheduleOptions(this.plugin.settings).cal);
+    const diff = before && diffShots(before, shot, scheduleOptions(this.plugin.settings).cal);
     // names are isolated, so a line starting with a Hebrew name keeps the report's direction
     const who = (t: Task) => t.assignees.map((a) => isolate(linkLabel(a))).join(", ");
     const item = (t: Task, detail = "") => `${isolate(t.name)}${t.assignees.length ? ` — ${who(t)}` : ""}${detail ? ` · ${detail}` : ""}`;
@@ -1381,70 +1385,88 @@ export class GanttView extends ItemView {
     const interrupts = (t: Task) => (t.interrupts ?? []).filter((p) => this.ints.interrupted.get(p)?.some((u) => u.path === t.path));
     // the reasons: what blocked work waits for, why overdue work slipped, and what urgent work interrupts
     const why = (t: Task) => asks(t).map((e) => {
-      const reason = this.reasonOf(t, e);
+      const reason = this.reportReason(t, e, w, date);
       if (e === "overdue" && t.deviation) return reason + ": " + isolate(t.deviation);
       if (e === "blocked" && t.blocker) return `${reason}: ${isolate(t.blocker)}`;
       const hit = e === "urgent" ? interrupts(t) : [];
-      return hit.length ? `${reason}; ${tr().interruptsWhat(hit.map((p) => isolate(this.nameOf(p))).join(", "))}` : reason;
+      return hit.length ? `${reason}; ${w.interrupts(hit.map((p) => isolate(this.nameOf(p))).join(", "))}` : reason;
     }).join("; ");
-    const how = (t: Task) => (t.cards ? tr().cardsChecked(t.cards.done, t.cards.total) : t.progress ? `${t.progress}%` : "");
+    const how = (t: Task) => (t.cards ? w.steps(t.cards.done, t.cards.total) : t.progress ? `${t.progress}%` : "");
     // against the plan, only where it slipped: open work pushed out says how often and from when; finished work done after its plan, by how much
     const slip = (t: Task) => {
       const late = this.lateBy(t);
-      if (late) return [tr().workdaysLate(late), t.extensions ? tr().extendedTimes(t.extensions) : ""].filter(Boolean).join(", ");
-      return isOpen(t, statuses) && t.extensions && t.planned ? `${tr().extendedTimes(t.extensions)} (${tr().plannedOn(date(t.planned))})` : "";
+      if (late) return [w.late(late), t.extensions ? w.extended(t.extensions) : ""].filter(Boolean).join(", ");
+      return isOpen(t, statuses) && t.extensions && t.planned ? `${w.extended(t.extensions)} (${w.planned(date(t.planned))})` : "";
     };
     const detail = (...xs: string[]) => xs.filter(Boolean).join(" · ");
-    const board = this.folder ? this.folder.split("/").pop()! : tr().vaultRoot;
+    const board = this.folder ? this.folder.split("/").pop()! : w.vaultRoot;
     const doc: ReportDoc = { title: `${board} · ${date(today)}`, headline: headline ? headline.split(/\r?\n/).map(isolate) : [], sections: [] };
-    if (health) doc.health = { kind: health, label: tr()[HEALTH_LABEL[health]] + (diff?.health ? ` · ${tr().reportWas(tr()[HEALTH_LABEL[diff.health]])}` : "") };
-    // nothing asked is said too, so the manager knows no action is expected of them
-    if (needs.length) doc.asks = { title: tr().reportAsks, lines: needs.map((text) => ({ text: isolate(text) })) };
-    else doc.asksNone = { title: `${tr().reportAsks}:`, text: tr().reportAsksNone };
-    if (diff) doc.changes = this.changeBlock(diff, date, item, why);
-    const s = this.sprintStats();
-    if (s) doc.sprint = { name: s.task.name, line: `${bar(s.done, s.total)} ${tr().sprintLine(s.day, s.days, s.done, s.total)}` };
-    // the asks as a table (what, who, why); a problem that is new since the last report says so in place
+    if (health) doc.health = { kind: health, label: w.health[health] + (diff?.health ? ` · ${w.was(w.health[diff.health])}` : "") };
+    // decisions and requests first, to tick off once answered; one still open from an earlier report says since when. Nothing asked is said
+    // too, so the manager knows no action is expected of them
+    const since = new Map(carried.map((a) => [a.text, a.since]));
+    const asked = (text: string) => {
+      const day = since.get(text);
+      return day && day < dayToStr(today) ? ` · ${w.asked(date(day))}` : "";
+    };
+    if (needs.length) doc.asks = { title: w.asks, checks: true, lines: needs.map((text) => ({ text: isolate(text) + asked(text) })) };
+    else doc.asksNone = { title: `${w.asks}:`, text: w.asksNone };
+    // then what needs attention, as a table (what, who, why); a problem that is new since the last report says so in place
     const fresh = new Set(diff?.list.filter((c) => c.kind === "problem").map((c) => c.path));
-    doc.sections.push({ title: tr().reportAttention, head: [tr().colTask, tr().fieldAssignee, tr().fieldAttention],
-      rows: sec.attention.map((t) => ({ cells: [isolate(t.name), who(t), why(t)], mark: fresh.has(t.path) ? tr().reportNew : undefined })) });
+    doc.attention = { title: w.attention, head: [w.task, w.people, w.reason],
+      rows: sec.attention.map((t) => ({ cells: [isolate(t.name), who(t), why(t)], mark: fresh.has(t.path) ? w.isNew : undefined })) };
+    if (diff) doc.changes = this.changeBlock(diff, w, date, item, why);
+    const s = this.sprintStats();
+    if (s) doc.sprint = { name: s.task.name, line: `${bar(s.done, s.total)} ${w.sprint(s.day, s.days, s.done, s.total)}` };
     // done since the last report when comparing with it, else since the sprint began (two weeks ago without one)
     const done = diff ? tasks.filter((t) => diff.done.includes(t.path)) : sec.done;
-    doc.sections.push({ title: tr().doneSince(date(diff ? diff.since : from)), lines: done.map((t) => ({ text: item(t, slip(t)) })) });
-    doc.sections.push({ title: tr().teamNow, lines: sec.now.map((t) => ({ text: item(t, detail(how(t), slip(t))) })) });
+    doc.sections.push({ title: w.doneSince(date(diff ? diff.since : from)), lines: done.map((t) => ({ text: item(t, slip(t)) })) });
+    doc.sections.push({ title: w.now, lines: sec.now.map((t) => ({ text: item(t, detail(how(t), slip(t))) })) });
     // what comes next leads with its date, so the list reads in order
-    doc.sections.push({ title: tr().teamNext, lines: sec.next.map((t) => ({ text: anchorStart(t) ? `${date(anchorStart(t)!)} · ${item(t, slip(t))}` : item(t, slip(t)) })) });
+    doc.sections.push({ title: w.next, lines: sec.next.map((t) => ({ text: anchorStart(t) ? `${date(anchorStart(t)!)} · ${item(t, slip(t))}` : item(t, slip(t)) })) });
     // per project (only across two or more): a done bar and the headings' open counts
     const projects = new Map<string, Task[]>();
     for (const t of tasks) projects.set(this.projectOf(t), [...(projects.get(this.projectOf(t)) ?? []), t]);
-    if (projects.size > 1) doc.sections.push({ title: tr().reportProjects, head: [tr().reportProject, tr().fieldProgress, tr().fieldStatus],
+    if (projects.size > 1) doc.sections.push({ title: w.projects, head: [w.project, w.progress, w.status],
       rows: [...projects].sort(([a], [b]) => a.localeCompare(b)).map(([p, list]) => {
         const sum = subtaskSummary(list, statuses);
-        return { cells: [isolate(p || board), `${bar(sum.done, sum.total)} ${sum.done}/${sum.total}`, tr().headingCount(...openCounts(list.filter((t) => isOpen(t, statuses)), statuses, today, started))] };
+        return { cells: [isolate(p || board), `${bar(sum.done, sum.total)} ${sum.done}/${sum.total}`, w.openCounts(...openCounts(list.filter((t) => isOpen(t, statuses)), statuses, today, started))] };
       }) });
     return doc;
   }
 
+  // why a task needs attention, in the report's words (reasonOf's wording for blocked, overdue and urgent work, the kinds a report lists)
+  private reportReason(t: Task, e: Exception, w: ReportWords, date: (d: string) => string): string {
+    if (e === "urgent") return w.urgent;
+    if (e === "overdue") return w.overdueOn(date(anchorEnd(t)!)) + (t.extensions && t.planned ? ` · ${w.planned(date(t.planned))} · ${w.extended(t.extensions)}` : "");
+    const s = this.plugin.settings.statuses.find((x) => x.id === t.status);
+    // held up on a step while its own status isn't a blocked one (a Kanban task): the step is the reason
+    if (s?.group !== "deferred" && t.stuck) return w.stuck((this.cardSteps.get(t.path)?.stuck ?? []).map((c) => isolate(withoutName(c, t.name))).join(", "), t.stuck);
+    const label = s?.label ?? t.status ?? ""; // its reason is in the field after it
+    return t.blockedSince ? w.blockedSince(label, date(t.blockedSince), this.blockedDays(t) ?? 0) : label;
+  }
+
   // what changed since the last report, in the report's words: one line of counts, then each change under its kind, each task once
-  private changeBlock(c: Changes, date: (d: string) => string, item: (t: Task, detail?: string) => string, why: (t: Task) => string): NonNullable<ReportDoc["changes"]> {
+  private changeBlock(c: Changes, w: ReportWords, date: (d: string) => string, item: (t: Task, detail?: string) => string, why: (t: Task) => string): NonNullable<ReportDoc["changes"]> {
     const byPath = new Map(this.tasks.map((t) => [t.path, t] as const));
-    const moved = (x: Change) => (x.from && x.to ? tr().changeDue(date(x.from), date(x.to), x.shift ?? 0) : "");
+    const moved = (x: Change) => (x.from && x.to ? w.changeDue(date(x.from), date(x.to), x.shift ?? 0) : "");
+    const word: Record<string, string> = { urgent: w.urgent, overdue: w.overdue, blocked: w.blocked };
     const line = (x: Change): Line[] => {
       const t = byPath.get(x.path);
       if (!t) return [];
       const detail = x.kind === "problem" ? [why(t), moved(x)]
-        : x.kind === "solved" ? [tr().changeWas((x.was ?? []).map((e: string) => EXC_TEXT[e as Exception]?.() ?? e).join(", ")), moved(x)]
+        : x.kind === "solved" ? [w.changeWas((x.was ?? []).map((e) => word[e] ?? e).join(", ")), moved(x)]
         : x.kind === "moved" ? [moved(x) + (t.deviation ? `: ${isolate(t.deviation)}` : "")] : [];
       return [{ text: item(t, detail.filter(Boolean).join(" · ")) }];
     };
     const kinds = ["problem", "solved", "moved", "added"] as const;
-    const groups = kinds.map((k) => ({ title: tr().changeGroup(k), lines: c.list.filter((x) => x.kind === k).flatMap(line) })).filter((g) => g.lines.length);
-    const dropped = c.dropped.map((d) => ({ text: `${isolate(d.name)}${d.people.length ? ` — ${d.people.map(isolate).join(", ")}` : ""} · ${d.cancelled ? tr().changeCancelled : tr().changeGone}` }));
-    if (dropped.length) groups.push({ title: tr().changeGroup("dropped"), lines: dropped });
+    const groups = kinds.map((k) => ({ title: w.changeGroup(k), lines: c.list.filter((x) => x.kind === k).flatMap(line) })).filter((g) => g.lines.length);
+    const dropped = c.dropped.map((d) => ({ text: `${isolate(d.name)}${d.people.length ? ` — ${d.people.map(isolate).join(", ")}` : ""} · ${d.cancelled ? w.changeCancelled : w.changeGone}` }));
+    if (dropped.length) groups.push({ title: w.changeGroup("dropped"), lines: dropped });
     const n = groups.reduce((sum, g) => sum + g.lines.length, 0);
     const counts = ([["done", c.done.length], ...kinds.map((k) => [k, c.list.filter((x) => x.kind === k).length] as const), ["dropped", c.dropped.length]] as [ChangeWord, number][])
-      .filter(([, m]) => m > 0).map(([k, m]) => tr().changeCount(k, m));
-    return { since: tr().changeSince(date(c.since)), counts: counts.join(" · ") || tr().changeNone, title: n ? tr().changeTitle(date(c.since), n) : undefined, groups };
+      .filter(([, m]) => m > 0).map(([k, m]) => w.changeCount(k, m));
+    return { since: w.changeSince(date(c.since)), counts: counts.join(" · ") || w.changeNone, title: n ? w.changeTitle(date(c.since), n) : undefined, groups };
   }
 
   // the tasks a report covers: the live ones (disabled left out), as the cards show them (no sprint notes, no parent beside its subtasks)
@@ -1467,7 +1489,28 @@ export class GanttView extends ItemView {
         end: t.endFilled ? undefined : anchorEnd(t), // a filled-in end is a drawing aid, not a due date
         done: t.completed,
         problems: this.exceptionsOf(t).filter((e) => ATTENTION.includes(e)),
+        ...(t.blocker ? { blocker: t.blocker } : {}),
       })),
+    };
+  }
+
+  // one report as it goes out: built once from the board as it is now (both forms from the same facts), and kept as the next report's
+  // baseline only by `keep` (after the first copy or save that worked), with what it asked and the note it was saved as. Every later copy,
+  // save or retry of the same report sends these same words
+  private captureReport(input: ReportInput, carried: Ask[]): { markdown: string; confluence: string; keep: (note?: string) => void } {
+    const shot = this.reportShot(input.health);
+    const doc = this.reportDoc(input, carried, shot);
+    const today = dayToStr(this.today());
+    const since = new Map(carried.map((a) => [a.text, a.since]));
+    shot.asks = input.asks.map((text) => ({ text, since: since.get(text) ?? today }));
+    let note: string | undefined;
+    return {
+      markdown: reportMarkdown(doc),
+      confluence: reportWiki(doc, localText(this.app, CONFLUENCE_KEY)),
+      keep: (saved) => {
+        note = saved ?? note;
+        this.remember({ ...shot, ...(note ? { note } : {}) });
+      },
     };
   }
 
@@ -1476,17 +1519,18 @@ export class GanttView extends ItemView {
     return readShots((this.app.loadLocalStorage(SHOTS_KEY) as Record<string, unknown> | null)?.[this.folder]);
   }
 
-  // a report went out (copied or saved): keep what it saw, and the one it compared with. Boards that are gone are forgotten
-  private remember(health: Health | ""): void {
+  // a report went out (copied or saved): keep what it saw, and the one it compared with (the same report sent again replaces itself, so the
+  // baseline moves once). Boards that are gone are forgotten
+  private remember(shot: ReportShot): void {
     const all = { ...((this.app.loadLocalStorage(SHOTS_KEY) as Record<string, unknown> | null) ?? {}) };
     for (const k of Object.keys(all)) if (k && !this.app.vault.getAbstractFileByPath(k)) delete all[k];
-    all[this.folder] = keepShots(this.shots(), this.reportShot(health));
+    all[this.folder] = keepShots(this.shots(), shot);
     this.app.saveLocalStorage(SHOTS_KEY, all);
   }
 
-  // Save (team lead tools): the report as a dated note in the reports folder, under a name of its own (never over another note), kept off
-  // every board by its kind
-  private async saveReport(input: ReportInput): Promise<void> {
+  // Save (team lead tools): the report as captured, as a dated note in the reports folder, under a name of its own (never over another
+  // note), kept off every board by its kind. Gives the note's path
+  private async saveReport(markdown: string, input: ReportInput): Promise<string> {
     const folder = normalizePath(localText(this.app, REPORT_FOLDER_KEY));
     const board = this.folder ? this.folder.split("/").pop()! : tr().vaultRoot;
     const day = dayToStr(this.today());
@@ -1498,11 +1542,11 @@ export class GanttView extends ItemView {
     const name = `${board} ${day}`.replace(/[\\/:*?"<>|#^[\]]/g, "-");
     let path = `${folder}/${name}.md`;
     for (let i = 1; this.app.vault.getAbstractFileByPath(path); i++) path = `${folder}/${name} ${i}.md`;
-    // the health in words, as a table of saved reports (a base) shows it
-    const health = input.health ? [`health: ${JSON.stringify(tr()[HEALTH_LABEL[input.health]])}`] : [];
+    // the health in the report's words, as a table of saved reports (a base) shows it
+    const health = input.health ? [`health: ${JSON.stringify(reportWords(input.lang).health[input.health])}`] : [];
     const front = ["---", "kind: task-gantt/report", `board: ${JSON.stringify(board)}`, `date: ${day}`, ...health, "---", ""].join("\n");
-    const file = await this.app.vault.create(path, front + this.statusReport(input, "markdown"));
-    this.buttonNotice(tr().reportSaved(file.path), tr().exportOpen, () => void this.app.workspace.getLeaf("tab").openFile(file), 8000);
+    const file = await this.app.vault.create(path, front + markdown);
+    return file.path;
   }
 
   // ----- Insights (team lead tools): how a period went against its plan -----
@@ -1893,20 +1937,48 @@ export class GanttView extends ItemView {
     }
   }
 
-  // open the report dialog (from the board command and the ⋯ menu)
+  // open the report dialog (from the board command and the ⋯ menu): the draft from the board, with the asks still open from the last
+  // report already in it (unless ticked in the note it was saved as), and the attention items that have no reason yet named
   openReport(): void {
-    const before = lastShot(this.shots(), dayToStr(this.today()));
+    void this.openReportNow();
+  }
+
+  private async openReportNow(): Promise<void> {
+    const { statuses, dateFormat, ai } = this.plugin.settings;
+    const shots = this.shots();
+    const before = lastShot(shots, dayToStr(this.today()));
+    const latest = [...shots].sort((a, b) => b.day.localeCompare(a.day))[0];
     const folder = isLead(this.app) ? localText(this.app, REPORT_FOLDER_KEY) : "";
+    // a report saved as a note is read for its ticks; one only copied (or whose note is gone) leaves its asks open, to delete once answered
+    const saved = latest?.note ? this.app.vault.getAbstractFileByPath(latest.note) : null;
+    const carried = openAsks(latest, saved instanceof TFile ? await this.app.vault.read(saved) : undefined);
+    const attention = this.reportTasks().filter((t) => this.exceptionsOf(t).some((e) => ATTENTION.includes(e)));
+    // blocked work without what it waits for, late work without why: the questions the manager would ask first
+    const missing = attention.filter((t) => {
+      const ex = this.exceptionsOf(t);
+      return (ex.includes("blocked") && statusGroupOf(statuses, t.status) === "deferred" && !t.blocker) || (ex.includes("overdue") && !t.deviation);
+    }).map((t) => `${isolate(t.name)} (${t.assignees.length ? tr().reportAskWho(t.assignees.map((a) => isolate(linkLabel(a))).join(", ")) : tr().reportNoOwner})`);
     new ReportModal(this.app, {
-      build: (input, format) => this.statusReport(input, format),
-      since: before && formatDate(before.day, this.plugin.settings.dateFormat),
+      build: (input) => this.statusReport(input, "markdown", carried),
+      capture: (input) => this.captureReport(input, carried),
+      since: before && formatDate(before.day, dateFormat),
+      carried: carried.length ? { texts: carried.map((a) => a.text), since: formatDate(latest!.day, dateFormat) } : undefined,
+      missing,
       saveTo: folder || undefined,
-      attention: this.reportTasks().filter((t) => this.exceptionsOf(t).some((e) => ATTENTION.includes(e))).length,
-      // remembered only once it has gone out, so the next report compares with what the manager actually got
-      sent: async (input, saved) => {
-        if (saved) await this.saveReport(input);
-        this.remember(input.health);
+      save: folder ? (markdown, input) => this.saveReport(markdown, input) : undefined,
+      open: (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) void this.app.workspace.getLeaf("tab").openFile(file);
       },
+      attention: attention.length,
+      // a headline from the same facts, by the plan assistant's server; without one the button isn't there
+      suggest: ai.url && ai.model ? async (input) => {
+        const draft = this.statusReport({ ...input, headline: "" }, "markdown", carried);
+        const reply = readReply(await aiCall(this.plugin, ai.chatPath, chatRequest(this.plugin, headlinePrompt(draft, input.lang), { max_tokens: 300, tool_choice: "none" })));
+        const text = reply?.content?.trim() ?? "";
+        if (!text) throw new Error(tr().aiEmpty);
+        return text;
+      } : undefined,
     }).open();
   }
 

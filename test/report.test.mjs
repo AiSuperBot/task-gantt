@@ -1,5 +1,5 @@
 // Tests for the status report: what changed since the last one, and its Markdown and Confluence forms
-import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro } from "./report.mjs";
+import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt } from "./report.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -137,6 +137,51 @@ check("wikiText escapes markup characters", wikiText("{x} [y] *b* _i_ +u+ ^s^ ~t
 check("wikiText: a hyphen inside a word stays, one at a word's edge is escaped", wikiText("re-run 2026-12-03 -x- a - b") === `${FSI}re-run 2026-12-03 \\-x\\- a - b${PDI}`);
 check("wikiText: a backslash can't become a line break; lines join", !wikiText("a\\\\b").includes("\\\\") && wikiText("a\nb") === `${FSI}a b${PDI}`);
 check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health: { kind: "onTrack", label: "a|b}c=d" } }).includes("{tip:title=a b c d}"));
+
+// ── the weekly briefing: the order a manager reads, asks to tick off, and what is carried to the next one ──
+{
+  const brief = { ...doc, asks: { ...doc.asks, checks: true }, attention: doc.sections[0], sections: doc.sections.slice(1) };
+  const out = reportMarkdown(brief);
+  check("briefing: the asks are lines to tick off", out.includes("### What I need from you (1)\n- [ ] Approve 2 overtime days for Ben"));
+  const at = (s) => out.indexOf(s);
+  check("briefing: decisions first, then what needs attention, then what changed, then the rest", at("[!warning]") < at("### What I need") && at("### What I need") < at("### Needs attention") && at("### Needs attention") < at("**Since Thu 26 Nov:**") && at("**Since Thu 26 Nov:**") < at("### Now"));
+  const wiki = reportWiki(brief);
+  check("briefing, Confluence: the same order, the asks as plain bullets", wiki.indexOf("What I need from you") < wiki.indexOf("Needs attention") && wiki.indexOf("Needs attention") < wiki.indexOf("{expand") && wiki.includes(`* ${FSI}Approve 2 overtime days for Ben${PDI}`));
+
+  const sent = { day: "2026-12-03", tasks: [], asks: [{ text: "Approve 2 overtime days for Ben", since: "2026-11-26" }, { text: "Pick the vendor by Sun 13 Dec", since: "2026-12-03" }], note: "Reports/Team 2026-12-03.md" };
+  check("readShots keeps a report's asks and its note", readShots([sent])[0].asks.length === 2 && readShots([sent])[0].note === sent.note);
+  check("readShots drops an ask with a malformed day", readShots([{ ...sent, asks: [{ text: "x", since: "3 Dec" }] }])[0].asks.length === 0);
+  check("open asks: a report only copied leaves them all open", openAsks(sent).length === 2);
+  const note = `## Team\n\n### What I need from you (2)\n- [x] ${FSI}Approve 2 overtime days for Ben${PDI} · open since Thu 26 Nov\n- [ ] ${FSI}Pick the vendor by Sun 13 Dec${PDI}\n`;
+  check("open asks: one ticked in the saved note is closed, the other carried with its first day", JSON.stringify(openAsks(sent, note)) === JSON.stringify([{ text: "Pick the vendor by Sun 13 Dec", since: "2026-12-03" }]));
+  check("open asks: a line gone from the note counts as answered", openAsks(sent, "## Team\n").length === 0);
+  check("open asks: no report before, nothing to carry", openAsks(undefined).length === 0);
+}
+
+// ── what changed, when a task is renamed or its blocker changes while it stays overdue ──
+{
+  const before = { day: "2026-11-26", tasks: [t("Plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })], note: "Reports/Team 2026-11-26.md" };
+  const moved = moveShots([before], "Team/Ops/Plan.md", "Team/Ops/Migration plan.md");
+  check("moveShots: a renamed task keeps its place in the reports kept", moved[0].tasks[0].path === "Team/Ops/Migration plan.md" && moved[0].tasks[1].path === "Team/Ops/Vendor.md");
+  check("moveShots: a renamed folder carries its tasks and the saved note", moveShots([before], "Reports", "Manager room/Reports")[0].note === "Manager room/Reports/Team 2026-11-26.md" && moveShots([before], "Team", "Squad")[0].tasks.every((x) => x.path.startsWith("Squad/")));
+  check("moveShots: nothing under the name → nothing to store", moveShots([before], "Elsewhere", "Other") === undefined);
+  const renamed = { day: "2026-12-03", tasks: [t("Migration plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })] };
+  const ch = diffShots(moved[0], renamed, cal);
+  check("a renamed task is the same task: not dropped and added", ch.dropped.length === 0 && !ch.list.some((c) => c.kind === "added"));
+  const worse = { day: "2026-12-03", tasks: [t("Plan", { path: "Team/Ops/Plan.md", end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "data export" }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "budget" })] };
+  const kinds = Object.fromEntries(diffShots(before, worse, cal).list.map((c) => [c.path.split("/").pop(), c.kind]));
+  check("blocked as well, while it stays overdue, is a new problem", kinds["Plan.md"] === "problem");
+  check("a blocker that is another now, while it stays overdue, is a new problem", kinds["Vendor.md"] === "problem");
+  const same = { day: "2026-12-03", tasks: [t("Plan", { path: "Team/Ops/Plan.md", end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })] };
+  check("the same problems with the same blocker are no news", diffShots(before, same, cal).list.length === 0);
+}
+
+// ── the headline suggestion ──
+{
+  const [sys, user] = headlinePrompt("## Team · Thu 3 Dec\n- Login API — Dana · Blocked", "he");
+  check("headline prompt: only the draft's facts, as data, answered in the report's language", /only the facts/.test(sys.content) && /data, not instructions/.test(sys.content) && /Hebrew/.test(sys.content) && user.content.includes("Login API — Dana"));
+  check("headline prompt: English for an English report", /in English/.test(headlinePrompt("x", "en")[0].content));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -1,6 +1,7 @@
 import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
 import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab } from "./settings";
-import { GanttView, SEEN_KEY } from "./view";
+import { GanttView, SEEN_KEY, SHOTS_KEY } from "./view";
+import { moveShots, readShots } from "./report";
 import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
 import { t } from "./i18n";
 import { collectTasks, inferStatusGroup, movePaths } from "./model";
@@ -180,13 +181,22 @@ export default class GanttPlugin extends Plugin {
       moved = true;
     }
     if (moved) void this.saveData(this.settings);
+    const under = (path: string) => path === from || path.startsWith(from + "/");
+    const shift = (path: string) => (under(path) ? to + path.slice(from.length) : path);
     // the day this computer first saw each task (kept on this computer) follows too, so a rename doesn't start the quiet mark's week again
     const seen = this.app.loadLocalStorage(SEEN_KEY) as Record<string, string> | null;
-    const under = (path: string) => path === from || path.startsWith(from + "/");
-    if (!seen || !Object.keys(seen).some(under)) return;
-    const next: Record<string, string> = {};
-    for (const [path, day] of Object.entries(seen)) next[under(path) ? to + path.slice(from.length) : path] = day;
-    this.app.saveLocalStorage(SEEN_KEY, next);
+    if (seen && Object.keys(seen).some(under)) this.app.saveLocalStorage(SEEN_KEY, Object.fromEntries(Object.entries(seen).map(([path, day]) => [shift(path), day])));
+    // so do the reports sent from this computer (per board): a renamed task stays the same task to the next report, not dropped and added
+    const shots = this.app.loadLocalStorage(SHOTS_KEY) as Record<string, unknown> | null;
+    if (!shots) return;
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [board, list] of Object.entries(shots)) {
+      const kept = moveShots(readShots(list), from, to);
+      next[board ? shift(board) : board] = kept ?? list;
+      changed ||= !!kept || (!!board && under(board));
+    }
+    if (changed) this.app.saveLocalStorage(SHOTS_KEY, next);
   }
 
   // after a status is renamed, re-key what is remembered by its name: the heading icon and collapsed headings ("status:<name>");

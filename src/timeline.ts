@@ -32,15 +32,16 @@ export function fixedOffset(tz: string): number | null {
 }
 
 // format an ISO date for display. "ddd D MMM" is read at a glance: the month by name (day and month can't be mixed up), the
-// weekday for near-term planning, and the year only outside the current one ("Tue 24 Nov", "24 Nov 2027"), in Obsidian's language
-export function formatDate(iso: string | undefined, fmt: DateFormat, today = todayIndex()): string {
+// weekday for near-term planning, and the year only outside the current one ("Tue 24 Nov", "24 Nov 2027"), in Obsidian's language, or in
+// `lang` (a report written in another language than the interface)
+export function formatDate(iso: string | undefined, fmt: DateFormat, today = todayIndex(), lang?: string): string {
   if (!iso) return "";
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return iso; // pass unparseable values through
   const [, y, mo, d] = m;
   switch (fmt) {
     case "ddd D MMM":
-      return glance(new Date(today * MS_PER_DAY).getUTCFullYear() === +y).format(new Date(Date.UTC(+y, +mo - 1, +d)));
+      return glance(new Date(today * MS_PER_DAY).getUTCFullYear() === +y, lang).format(new Date(Date.UTC(+y, +mo - 1, +d)));
     case "DD/MM/YYYY":
       return `${d}/${mo}/${y}`;
     case "MM/DD/YYYY":
@@ -52,8 +53,8 @@ export function formatDate(iso: string | undefined, fmt: DateFormat, today = tod
 
 // the glance formatters, built once per language (English writes the day first, "Tue 24 Nov")
 const glanceFormats = new Map<string, Intl.DateTimeFormat>();
-function glance(thisYear: boolean): Intl.DateTimeFormat {
-  const lang = moment.locale();
+function glance(thisYear: boolean, language?: string): Intl.DateTimeFormat {
+  const lang = language ?? moment.locale();
   const key = `${lang}|${thisYear}`;
   let f = glanceFormats.get(key);
   if (!f) {

@@ -2902,16 +2902,19 @@ button.ogantt-sprint:hover {
   --table-header-size: var(--font-ui-small);
   width: 100%;
 }
+/* the footer: the report's words and its form for a copy on the left, the actions on the right; under them how to paste into Confluence,
+   and once the report is out, what happened to it */
 .ogantt-report-foot {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 8px 20px;
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--background-modifier-border);
 }
 .ogantt-report-as {
+  order: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2921,17 +2924,55 @@ button.ogantt-sprint:hover {
   color: var(--text-muted);
 }
 .ogantt-report-actions {
-  grid-column: 2;
-  grid-row: 1;
+  order: 2;
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+  margin-inline-start: auto;
 }
-/* Copy, with its shortcut beside it in a quiet chip */
-.ogantt-report-actions .ogantt-report-copy {
+/* the main action, with its shortcut beside it in a quiet chip */
+.ogantt-report-actions button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.ogantt-report-actions button.is-hidden {
+  display: none;
+}
+/* once out: saved where, or copied; the report stays as it went out */
+.ogantt-report-status {
+  order: 4;
+  flex-basis: 100%;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.ogantt-report-status:empty {
+  display: none;
+}
+/* the headline suggestion (plan assistant's server): a quiet button under the field */
+.ogantt-report-suggest {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -2px;
+}
+button.ogantt-report-suggest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+}
+/* attention items without a reason yet: named before the report goes out, in the body colour on a soft amber ground */
+.ogantt-report-missing {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--color-orange) 12%, transparent);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-normal);
 }
 .ogantt-kbd {
   padding: 1px 5px;
@@ -2942,8 +2983,8 @@ button.ogantt-sprint:hover {
   letter-spacing: 0.02em;
 }
 .ogantt-report-how {
-  grid-column: 1 / -1;
-  grid-row: 2;
+  order: 3;
+  flex-basis: 100%;
   display: none;
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
@@ -2952,13 +2993,10 @@ button.ogantt-sprint:hover {
   display: block;
 }
 @media (max-width: 760px) {
-  .ogantt-report-foot {
-    grid-template-columns: 1fr;
-  }
   .ogantt-report-actions {
-    grid-column: 1;
-    grid-row: 3;
+    flex-basis: 100%;
     justify-content: stretch;
+    margin-inline-start: 0;
   }
   .ogantt-report-actions button {
     flex: 1;

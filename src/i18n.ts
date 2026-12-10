@@ -218,6 +218,7 @@ interface Strings {
   reportAsks: string; // what the leader needs from the manager: a field of the dialog and a section of the report
   reportAsksHint: string;
   reportAsksNone: string; // the report's line when the leader asks for nothing
+  reportAsked: (day: string) => string; // an ask still open from an earlier report: since when
   reportOptimism: (n: number) => string; // under "On track" while tasks need attention: say why, so the health is believed
   reportPreview: string; // the preview's caption
   reportChanges: (day: string) => string; // the switch adding what changed since the last report
@@ -230,6 +231,19 @@ interface Strings {
   reportCopiedConfluence: string;
   reportSave: (folder: string) => string;
   reportSaved: (path: string) => string;
+  reportLang: string; // the choice of the report's words (the interface stays English)
+  reportLangEn: string;
+  reportLangHe: string;
+  reportCarried: (n: number, day: string) => string; // asks still open from the last report, already in the field
+  reportMissing: (list: string) => string; // attention items without a reason yet, named before the report goes out
+  reportAskWho: (names: string) => string;
+  reportNoOwner: string;
+  reportSuggest: string; // the headline suggestion (the plan assistant's server)
+  reportSuggesting: string;
+  reportSuggestFailed: (why: string) => string;
+  reportSentSaved: (path: string) => string; // the dialog once the report is saved: it stays as saved
+  reportSentCopied: string;
+  reportDone: string;
   reportWas: (health: string) => string; // the health of the last report, beside today's
   reportNew: string; // the mark on a problem that is new since the last report
   changeSince: (day: string) => string;
@@ -1003,6 +1017,7 @@ const STRINGS: Strings = {
   reportAsks: "What I need from you",
   reportAsksHint: "One per line: a decision, an approval or help, and by when. Left empty, the report says you need nothing.",
   reportAsksNone: "nothing this time.",
+  reportAsked: (d) => `open since ${d}`,
   reportOptimism: (n) => `${n === 1 ? "1 task needs" : `${n} tasks need`} attention: say why in the headline.`,
   reportPreview: "As your manager will read it",
   reportChanges: (d) => `Changes since ${d}`,
@@ -1015,6 +1030,19 @@ const STRINGS: Strings = {
   reportCopiedConfluence: "Copied for Confluence. In the editor: Ctrl+Shift+D, paste, Insert.",
   reportSave: (f) => `Save to ⁨${f}⁩`,
   reportSaved: (p) => `Report saved to ${p}.`,
+  reportLang: "Words",
+  reportLangEn: "English",
+  reportLangHe: "עברית",
+  reportCarried: (n, d) => `${n === 1 ? "1 ask is" : `${n} asks are`} still open from ${d}. Delete a line once it is answered.`,
+  reportMissing: (l) => `No reason yet for ${l}. Your manager will ask.`,
+  reportAskWho: (n) => `ask ${n}`,
+  reportNoOwner: "nobody's",
+  reportSuggest: "Suggest a headline",
+  reportSuggesting: "Writing…",
+  reportSuggestFailed: (w) => `No suggestion: ${w}`,
+  reportSentSaved: (p) => `Saved as ${p}. It stays as saved: Copy gives the same report.`,
+  reportSentCopied: "Copied. It stays as copied: Save and Copy give the same report.",
+  reportDone: "Done",
   reportWas: (h) => `was ${h}`,
   reportNew: "new",
   changeSince: (d) => `Since ${d}:`,
