@@ -14,6 +14,7 @@ Targets (not results): overview answers within 10 seconds; a visible task to its
   - two urgent-capable standalone tasks (`Hotfix login`, `DB outage`) assigned to Dana, who has `DB Adapter` and a shared task (Dana + Eli) in progress.
 - Kanban plugin enabled, except in task M4.
 - For R1: Vault Rooms with a room the participant can only read.
+- For B1–B3: team lead tools on, the reports folder shared as a Vault Rooms room with only the leader and the manager, and last week's briefing saved there with two requests still open.
 
 ## Section head
 
@@ -42,6 +43,12 @@ Targets (not results): overview answers within 10 seconds; a visible task to its
 - W4. "Does a coworker need something from you?" (expect: *waits on you* on their card, which shows only their work under way)
 - W5. "Add a new mission of yours." (expect: **New task**; it shows on your own card)
 - W6. With the keyboard only: "Show only your work, then everything again." (expect: **Filter** → *My work*; Tab to the chip's ×, Enter; the focus is back on **Filter**)
+
+## Weekly briefing (the team leader, then the manager)
+
+- B1. As the team leader: "Prepare this week's briefing for your manager and save it." (expect: **Report**; the draft already filled from the board, last week's open requests in the field with the day each was first asked, the missing reasons named with who to ask; one **Save**; within five minutes)
+- B2. As the manager, in the reports room: "What do you need to decide, and by when?" (expect: *What I need from you* right after the health, each request with its deadline, found within one minute)
+- B3. As the manager: "You answered the first request in person. Close it." (expect: one tick in the saved briefing; the leader's next draft no longer carries it, and still carries the other)
 
 ## Read-only and refresh
 
