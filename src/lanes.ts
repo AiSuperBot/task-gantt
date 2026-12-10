@@ -4,6 +4,28 @@ import { anchorEnd, anchorStart, statusGroupOf } from "./model";
 import { dayIndex } from "./timeline";
 import { linkLabel } from "./links";
 import { isOpen } from "./filter";
+import { workdaysBetween, type WorkCalendar } from "./schedule";
+
+// what a mission's card shows besides its name, by whose card it is and who looks. A coworker's card on People, as a worker sees it, keeps
+// only the line saying what the work stands on (its step, or what it waits for) and the link to the worker's own work: no dated update, age,
+// count or flag (those are in the details). Every other card keeps everything: "done since" on the Board, the newest update on People, and
+// the quiet mark for the team lead
+export type CardPart = "flags" | "close" | "line" | "count" | "quiet" | "extensions" | "subtasks" | "linked" | "fresh" | "why" | "update";
+export function cardParts(layout: "board" | "team", coworker: boolean, lead: boolean): Set<CardPart> {
+  if (coworker) return new Set<CardPart>(["line", "linked"]);
+  const parts: CardPart[] = ["flags", "close", "line", "count", "extensions", "subtasks", "linked", "why", layout === "board" ? "fresh" : "update"];
+  return new Set<CardPart>(lead ? [...parts, "quiet"] : parts);
+}
+
+// started work without news: the last of its `signs` (a change to a Kanban task's steps, a dated update, the start) and the workdays since,
+// once that is `threshold` workdays or more. A task this computer first saw (`firstSeen`) fewer than `threshold` workdays ago stays quiet
+// whatever its dates say: a computer new to it, or to this version, can't tell yet
+export function quietSince(signs: (string | undefined)[], firstSeen: string | undefined, today: number, cal: WorkCalendar, threshold: number): { last?: string; days: number } | undefined {
+  if (!firstSeen || workdaysBetween(dayIndex(firstSeen) + 1, today, cal) < threshold) return undefined;
+  const last = signs.filter((d): d is string => !!d && dayIndex(d) <= today).sort().pop();
+  const days = last ? workdaysBetween(dayIndex(last) + 1, today, cal) : Infinity;
+  return days >= threshold ? { last, days } : undefined;
+}
 
 // columns: "(none)" (null, only when some card has no status), the settings' statuses in order, then statuses the settings lack
 // (added on another computer, say) by name

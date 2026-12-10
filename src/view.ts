@@ -1,4 +1,4 @@
-import { CachedMetadata, Component, ItemView, Keymap, Menu, MarkdownRenderer, PaneType, Platform, Scope, WorkspaceLeaf, normalizePath, setIcon, Notice, TFile, TFolder, ViewStateResult, moment } from "obsidian";
+import { type App, CachedMetadata, Component, ItemView, Keymap, Menu, MarkdownRenderer, PaneType, Platform, Scope, WorkspaceLeaf, normalizePath, setIcon, Notice, TFile, TFolder, ViewStateResult, moment } from "obsidian";
 import type GanttPlugin from "./main";
 import { CONFLUENCE_KEY, ME_KEY, REPORT_FOLDER_KEY, isLead, localText } from "./settings";
 import { Task, TaskKind, Row, ZoomMode, DepType, GanttViewState, Layout, VIEW_TYPE_GANTT, Filter, FilterMatch, FilterPreset, DateFilterItem, CategoryFilter, CategoryField, CategoryOp, TextFilter, TextOp, DateValue, DateOp, DateField, DateUnit, DateDir, StatusDef, StatusGroup, STATUS_GROUPS } from "./types";
@@ -84,10 +84,10 @@ import { attachLinkSuggest, handleLinkClick, renderLinkValue, wireLinkHover } fr
 import { t as tr, statusGroupLabel, type ChangeWord } from "./i18n"; // aliased to avoid clashing with the `t` task var
 import { schedulePush } from "./gcal/sync";
 import { isConnected } from "./gcal/auth";
-import { ATTENTION, EXCEPTIONS, applyFilters, tagSpelling, besideHeading, exceptionsOf, interruptions, isOpen, isOverdue, isUrgent, nextToStart, openCounts, regroup, runningWorkOf, subtaskSummary, urgentFirst, Exception, GroupBy, Interruptions } from "./filter";
+import { ATTENTION, EXCEPTIONS, applyFilters, tagSpelling, besideHeading, exceptionsOf, interruptions, isOpen, isOverdue, isUrgent, nextToStart, openCounts, regroup, runningWorkOf, subtaskSummary, urgentFirst, waitingFor, Exception, GroupBy, Interruptions } from "./filter";
 import { BoardContext, Move, MutateResult, StatusChange } from "./board";
 import { CellColumn, ColumnDef, allColumns, columnList, columnWidth, disabledLast, manualComparator, moveColumn, paintProgress, progressPct, statusKind, statusMark, taskComparator, toggleColumn, visibleColumns } from "./columns";
-import { boardColumns, boardWhen, byPerson, isSprint, reportSections } from "./lanes";
+import { boardColumns, boardWhen, byPerson, cardParts, isSprint, quietSince, reportSections } from "./lanes";
 import type { AiBoard, Edit, Fields } from "./ai";
 import { compare, factsNote, buildActualPlan, readSnapshot, type Snapshot, planTask, snapshotText } from "./actual";
 import { buildWorkPlan, planPeriods, PlanPeriod } from "./workplan";
@@ -120,7 +120,7 @@ const WINDOW_PAD = 25;
 const BUSY_FILES = 10;
 // how many days the board treats as "now": finished work due earlier, or open work starting later, is folded away (two weeks, Jira's Kanban default)
 const FOLD_DAYS = 14;
-// a work week without a sign of progress makes a person "quiet" (team lead tools)
+// a work week without a sign of progress makes started work "quiet" (team lead tools)
 const QUIET_WORKDAYS = 5;
 // the reports sent from this computer, per board: the last one is what the next report's changes are measured from
 const SHOTS_KEY = "task-gantt-report-shots";
@@ -139,8 +139,13 @@ type CardDone = { card: string; on: string };
 const ASKED_KEY = "task-gantt-me-asked";
 // the days this computer first saw steps ticked (this device only; nothing goes into the notes)
 const STEPS_KEY = "task-gantt-steps-seen";
+// the day this computer first saw each task, by path (this device only): the quiet mark waits its first work week (see quietSince)
+export const SEEN_KEY = "task-gantt-first-seen";
 // the kind ＋ New task makes on this computer: the one last picked from its menu (a team working in Kanban tasks picks it once)
 const KIND_KEY = "task-gantt-new-kind";
+// the layout a new tab opens in on this computer: the one last picked by hand, People at first (where a worker finds their own card)
+const LAYOUT_KEY = "task-gantt-layout";
+const startLayout = (app: App): Layout => (["timeline", "board", "team"] as const).find((l) => l === app.loadLocalStorage(LAYOUT_KEY)) ?? "team";
 
 // initials of a name for an avatar (up to two letters)
 function initials(name: string): string {
@@ -210,7 +215,7 @@ export class GanttView extends ItemView {
   private ppd = 16;
   private selectedPath: string | null = null;
   private folder = ""; // scoped folder path
-  private layout: Layout = "timeline"; // how this tab shows the board (remembered per tab)
+  private layout: Layout = startLayout(this.app); // how this tab shows the board (remembered per tab)
   private layoutSeg: HTMLElement | null = null; // the toolbar's layout switch
   private reportBtn: HTMLElement | null = null; // the toolbar's Report button (team lead tools)
   // the filters (per tab, so a filter tried in another tab never changes the board shown at the daily scrum)
@@ -234,7 +239,10 @@ export class GanttView extends ItemView {
   private showDeps = true; // dependency arrows (and the handles that make links)
   private showTags = true; // tags after the bars' labels
   private allFolders: string[][] = []; // all folders under scope
-  private filterHost!: HTMLElement; // unified filter bar container
+  private filterHost!: HTMLElement; // the row of filters in use (shown only while one is)
+  private filterBtn: HTMLElement | null = null; // the toolbar's Filter button, which opens everything else
+  private older = { n: 0, from: 0 }; // the Timeline's folded older finished work: how many, and from which day
+  private seen: Record<string, string> = {}; // the day this computer first saw each task (see SEEN_KEY)
 
   // undo & redo history (snapshots of affected files + moves)
   private undoStack: HistoryEntry[] = [];
@@ -302,7 +310,7 @@ export class GanttView extends ItemView {
   private cardsOpen = false; // whether the panel's card list is open (a tick's redraw keeps it open)
   // each kanban's current or next card and lane, kept per file mtime so only changed boards are read again
   // (and the day this computer first saw its steps change: news on the task, as an update is on a plain note)
-  private cardSteps = new Map<string, { mtime: number; meta: CachedMetadata | null; started?: string; step: CardStep; stuck: string[]; done: CardDone[]; changed?: string }>();
+  private cardSteps = new Map<string, { mtime: number; meta: CachedMetadata | null; started?: string; step: CardStep; stuck: string[]; done: CardDone[]; changed?: string; since?: string }>();
   // what the board reads from open notes' text when something needs it: still empty (Needs detail), the newest dated status line (quiet)
   private notes = new Map<string, { mtime: number; today: string; bare: boolean; update?: { day: string; text: string } }>();
   // Insights: the plans saved for this board (null until read), the plan or period picked, and the assistant's drafts by plan and period
@@ -320,6 +328,7 @@ export class GanttView extends ItemView {
   private uid = Math.random().toString(36).slice(2, 8);
   private bare = false; // while drawing an export: no ✓ or ⚠ after the bars (the ✓ is in the name column)
   private undoBtn: HTMLButtonElement | null = null;
+  private undoSeg: HTMLElement | null = null; // undo and redo, shown only while there is something to undo or redo
   private redoBtn: HTMLButtonElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: GanttPlugin) {
@@ -371,26 +380,25 @@ export class GanttView extends ItemView {
   // apply a layout: the switch's pressed button, the class hiding Timeline-only controls, the tab's name
   private useLayout(l: Layout): void {
     const lead = isLead(this.app);
-    if (l === "insights" && !lead) l = "timeline"; // the tools were turned off on this computer
+    if (l === "insights" && !lead) l = "team"; // the tools were turned off on this computer
     this.layout = l;
     this.contentEl.toggleClass("is-cards", l !== "timeline");
     this.contentEl.toggleClass("is-insights", l === "insights");
     this.layoutSeg?.querySelectorAll<HTMLElement>("button").forEach((b) => {
       b.toggleClass("is-active", b.dataset.layout === l);
       b.setAttr("aria-pressed", String(b.dataset.layout === l));
-      if (b.dataset.layout === "insights") b.hidden = !lead;
     });
     if (this.reportBtn) this.reportBtn.hidden = !lead;
     this.retitle();
   }
 
-  // switch the layout from the toolbar (no disk read); saved as the tab's state
+  // switch the layout from the toolbar (no disk read); saved as the tab's state, and a layout picked from the switch as the one new tabs open in
   private switchLayout(l: Layout): void {
     if (l === this.layout) return;
     if (l === "insights") {
       this.plans = null; // read the saved plans afresh on the way in
       this.insightEnter = true;
-    }
+    } else this.app.saveLocalStorage(LAYOUT_KEY, l);
     this.useLayout(l);
     this.app.workspace.requestSaveLayout();
     this.rerender();
@@ -621,6 +629,7 @@ export class GanttView extends ItemView {
     this.tasks = collectTasks(this.app, this.plugin.settings, this.folder);
     await this.readCardSteps();
     await this.readNotes();
+    this.markSeen();
     this.allFolders = collectFolders(this.app, this.plugin.settings, this.folder);
     // nothing a render reads changed (typing in a body, the reload after the panel's own edit): no rebuild. The panel update below still runs
     const sig = this.dataSig();
@@ -1029,20 +1038,25 @@ export class GanttView extends ItemView {
     for (const [key, tasks] of lanes) {
       const live = tasks.filter((t) => !this.disabled.has(t.path) && isOpen(t, statuses));
       if (key === none && !live.length) continue;
-      const card = grid.createDiv({ cls: "ogantt-pcard", attr: { role: "group", "aria-label": key } });
+      // a coworker's card, as a worker sees it: their work under way and what they need from you, each with its one line, and nothing more
+      // (no counts, ages or what got done). Your own card, the "(none)" card and the team lead's view keep everything
+      const slim = !lead && !!me && key !== me && key !== none;
+      const card = grid.createDiv({ cls: "ogantt-pcard" + (slim ? " is-slim" : ""), attr: { role: "group", "aria-label": key === me ? `${key} (${tr().you})` : key } });
       const head = card.createDiv({ cls: "ogantt-pcard-head" });
       if (key === none) setIcon(head.createSpan({ cls: "ogantt-pcard-icon", attr: { "aria-hidden": "true" } }), "circle-dashed");
       else this.avatar(head, this.assigneeList().find((a) => linkLabel(a) === key) ?? key);
       head.createSpan({ cls: "ogantt-pcard-name", text: key, attr: { dir: "auto" } });
+      if (key === me) head.createSpan({ cls: "ogantt-pcard-you", text: tr().you, attr: { "aria-hidden": "true" } });
       const now = live.filter((t) => !!t.status && !notStarted.includes(t.status));
-      if (lead && key !== none) this.quietCue(head, key, now);
       const due = (t: Task) => anchorEnd(t) ?? "9999";
-      const next = live.filter((t) => !now.includes(t)).sort((a, b) => due(a).localeCompare(due(b))).slice(0, 2);
+      const later = live.filter((t) => !now.includes(t));
+      // what a coworker needs from you: their work not started yet that waits on yours (see linkedToMe)
+      const next = slim ? later.filter((t) => this.linked.get(t.path)?.mine === false) : later.sort((a, b) => due(a).localeCompare(due(b))).slice(0, 2);
       const all = this.teamOpen.has(key);
       // the "(none)" card has no Now: unassigned work is nobody's current work
       if (now.length || key !== none) card.createDiv({ cls: "ogantt-pcard-label", text: tr().teamNow });
       if (!now.length && key !== none) card.createDiv({ cls: "ogantt-pcard-idle", text: tr().teamIdle });
-      for (const t of all ? now : now.slice(0, 3)) this.renderCard(card, t, key);
+      for (const t of all ? now : now.slice(0, 3)) this.renderCard(card, t, key, slim);
       if (now.length > 3) {
         card.createEl("button", { cls: "ogantt-kb-more", text: all ? tr().collapse : tr().teamMore(now.length - 3) }).onclick = () => {
           if (all) this.teamOpen.delete(key);
@@ -1052,10 +1066,10 @@ export class GanttView extends ItemView {
       }
       if (next.length) {
         card.createDiv({ cls: "ogantt-pcard-label", text: tr().teamNext });
-        for (const t of next) this.renderCard(card, t, key);
+        for (const t of next) this.renderCard(card, t, key, slim);
       }
       // done since the last daily scrum: tasks and checked cards (a card counts for the people on its task)
-      const done = tasks.map((t) => ({ t, d: this.doneSince(t) })).filter(({ d }) => d.on || d.cards.length);
+      const done = slim ? [] : tasks.map((t) => ({ t, d: this.doneSince(t) })).filter(({ d }) => d.on || d.cards.length);
       if (!done.length) continue;
       card.createDiv({ cls: "ogantt-pcard-label", text: tr().doneSince(since) });
       for (const { t, d } of done) {
@@ -1074,25 +1088,59 @@ export class GanttView extends ItemView {
     }
   }
 
-  // the quiet cue (team lead tools, this computer only): a person whose started work shows no sign of progress for a work week. A sign is any
-  // change to a Kanban task's steps (added, edited, moved, ticked, removed), a dated status line in a plain note, or the work starting.
-  // Exceptions only: someone with recent news shows nothing at all
-  private quietCue(host: HTMLElement, person: string, started: Task[]): void {
-    if (!started.length) return;
-    const today = this.today();
-    const signs = started.flatMap((t) => [this.notes.get(t.path)?.update?.day, this.cardSteps.get(t.path)?.changed, ...(this.cardSteps.get(t.path)?.done ?? []).map((c) => c.on), anchorStart(t)]);
-    const last = signs.filter((d): d is string => !!d && dayIndex(d) <= today).sort().pop();
-    const quiet = last ? workdaysBetween(dayIndex(last) + 1, today, scheduleOptions(this.plugin.settings).cal) : Infinity;
-    if (quiet < QUIET_WORKDAYS) return;
-    const hint = last ? tr().quietHint(person, formatDate(last, this.plugin.settings.dateFormat), quiet) : tr().quietNever(person);
+  // started open work with no sign of progress for a work week (see quietSince): its last sign (none known: undefined) and the workdays since.
+  // A sign is a change to a Kanban task's steps (added, edited, moved, ticked, removed; seen by this computer since it started keeping them, so
+  // that day counts as one), a dated status line in a plain note, or the work starting. Work that waits as a whole says how long it has been
+  // blocked instead
+  private quietOf(t: Task): { last?: string; days: number } | undefined {
+    const { statuses, autoStatus } = this.plugin.settings;
+    if (!isOpen(t, statuses) || !t.status || autoStatusTargets(statuses, autoStatus).notStarted.includes(t.status) || isSprint(t) || this.waitingFor(t) !== undefined) return undefined;
+    const steps = this.cardSteps.get(t.path);
+    const signs = [this.notes.get(t.path)?.update?.day, steps?.changed, steps?.since, ...(steps?.done ?? []).map((c) => c.on), anchorStart(t)];
+    return quietSince(signs, this.seen[t.path], this.today(), scheduleOptions(this.plugin.settings).cal, QUIET_WORKDAYS);
+  }
+
+  // the day this computer first saw each task, today for one not seen before; tasks gone from the vault are forgotten (renames follow, see main)
+  private markSeen(): void {
+    const seen = { ...((this.app.loadLocalStorage(SEEN_KEY) as Record<string, string> | null) ?? {}) };
+    const today = dayToStr(this.today());
+    let changed = false;
+    for (const t of this.tasks) {
+      if (seen[t.path]) continue;
+      seen[t.path] = today;
+      changed = true;
+    }
+    for (const p of Object.keys(seen)) {
+      if (this.app.vault.getAbstractFileByPath(p)) continue;
+      delete seen[p];
+      changed = true;
+    }
+    if (changed) this.app.saveLocalStorage(SEEN_KEY, seen);
+    this.seen = seen;
+  }
+
+  // the quiet mark on a mission's own card (team lead tools, this computer only), raised at the daily scrum: nothing is sent to anyone, and the
+  // owner sees the same date in the details. Work with recent news shows nothing at all
+  private quietMark(host: HTMLElement, t: Task): void {
+    const q = this.quietOf(t);
+    if (!q) return;
+    const hint = q.last ? tr().quietHint(formatDate(q.last, this.plugin.settings.dateFormat), q.days) : tr().quietNever;
     const cue = host.createSpan({ cls: "ogantt-pcard-quiet", attr: { title: hint, "aria-label": hint } });
     cue.createSpan({ cls: "ogantt-pcard-quiet-dot", attr: { "aria-hidden": "true" } });
-    cue.createSpan({ text: last ? tr().quietLabel(quiet) : tr().quietNone });
+    cue.createSpan({ text: q.last ? tr().quietLabel(q.days) : tr().quietNone });
+  }
+
+  // what a whole task waits for (see filter.ts waitingFor), from its steps as read
+  private waitingFor(t: Task): string | undefined {
+    const steps = this.cardSteps.get(t.path);
+    return waitingFor(t, this.plugin.settings.statuses, steps?.step.card, (steps?.stuck ?? []).map((c) => withoutName(c, t.name)).join(", "));
   }
 
   // a card (the same on the board and the team view, three lines at most): project › parent (a click opens the parent), the name, then the
-  // exception tag, the kanban steps, subtasks, the link to my work and the people. `person` owns the card it sits on (team) and is left out
-  private renderCard(host: HTMLElement, t: Task, person: string): void {
+  // exception tag, the kanban steps, subtasks, the link to my work and the people. `person` owns the card it sits on (team) and is left out.
+  // `slim`: a coworker's card as a worker sees it, the name and one line (the step line, or what a blocked note waits for, or its update)
+  // and the link to my work; counts, ages and flags are in the details
+  private renderCard(host: HTMLElement, t: Task, person: string, slim = false): void {
     const { statuses } = this.plugin.settings;
     const card = host.createDiv({ cls: "ogantt-kcard", attr: { tabindex: "0", role: "listitem", "data-path": t.path } });
     card.toggleClass("is-selected", t.path === this.selectedPath);
@@ -1127,28 +1175,34 @@ export class GanttView extends ItemView {
       if (people.length > 2) who.createSpan({ cls: "ogantt-kcard-more", text: `+${people.length - 2}` });
     }
     const foot = card.createDiv({ cls: "ogantt-kcard-foot" });
-    this.excTag(foot, this.exceptionsOf(t), this.layout === "board" && statusGroupOf(statuses, t.status) === "deferred", 2);
-    if (t.kind === "kanban") this.boardCue(foot, t);
-    this.closeButton(foot, t);
+    const waiting = this.waitingFor(t);
+    // what this card shows, by whose it is and who looks (lanes.ts cardParts): a coworker's card keeps one line
+    const show = cardParts(this.layout === "board" ? "board" : "team", slim, isLead(this.app));
+    if (show.has("flags")) this.excTag(foot, this.exceptionsOf(t), this.layout === "board" && statusGroupOf(statuses, t.status) === "deferred", 2);
+    // every step ticked: the button that closes the task says so, once (the step line steps back); a coworker's card keeps the line
+    const closing = show.has("close") && this.closeButton(foot, t);
+    if (t.kind === "kanban" && !closing) this.boardCue(foot, t, waiting, !show.has("count"));
+    else if (!show.has("why") && waiting !== undefined) this.waitLine(foot, waiting);
+    if (show.has("quiet")) this.quietMark(foot, t);
     // open work whose due date was pushed out more than once: an extension hides a slip (the task never shows overdue), and a second one
     // is the pattern worth a question at the daily scrum
-    if ((t.extensions ?? 0) > 1 && isOpen(t, statuses)) {
+    if (show.has("extensions") && (t.extensions ?? 0) > 1 && isOpen(t, statuses)) {
       const tip = [this.planWords(t), t.deviation ?? ""].filter(Boolean).join("\n");
       const ext = foot.createSpan({ cls: "ogantt-kcard-ext", attr: { title: tip, "aria-label": tip } });
       setIcon(ext.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), "calendar-clock");
       ext.createSpan({ text: tr().extendedTag(t.extensions!) });
     }
-    this.subtaskPill(foot, this.kids.get(t.path) ?? []);
+    if (show.has("subtasks")) this.subtaskPill(foot, this.kids.get(t.path) ?? []);
     // the link to my work says which way in words (an icon alone reads as a URL)
     const link = this.linked.get(t.path);
-    if (link) {
+    if (show.has("linked") && link) {
       const rel = foot.createSpan({ cls: "ogantt-kcard-linked", attr: { title: tr().linkedToYou(link.names.join(", ")) } });
       setIcon(rel.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), "link");
       rel.createSpan({ text: link.mine ? tr().youWaitOn : tr().waitsOnYou });
     }
     // what got done since the last daily scrum (the task itself or its cards): the board says it, so nobody has to
     const fresh = this.doneSince(t);
-    if (this.layout === "board" && (fresh.on || fresh.cards.length)) {
+    if (show.has("fresh") && (fresh.on || fresh.cards.length)) {
       const tip = this.doneTip(t, fresh);
       const pill = foot.createSpan({ cls: "ogantt-kcard-fresh", attr: { title: tip, "aria-label": tip } });
       setIcon(pill.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), "check-check");
@@ -1158,17 +1212,19 @@ export class GanttView extends ItemView {
     // A Kanban task held up on a step names the step: its people said it by moving the card, so nobody writes it twice
     const deferred = statusGroupOf(statuses, t.status) === "deferred";
     const stuck = isOpen(t, statuses) ? (this.cardSteps.get(t.path)?.stuck ?? []).map((c) => withoutName(c, t.name)).join(", ") : "";
-    if ((deferred && (t.blocker || t.blockedSince)) || stuck) {
+    // where the step line says what a whole Kanban task waits for, this line keeps only how long it has been blocked
+    const said = t.kind === "kanban" && waiting !== undefined ? "" : (deferred && t.blocker) || stuck;
+    const days = deferred ? this.blockedDays(t) : undefined;
+    if (show.has("why") && (said || days !== undefined)) {
       const why = card.createDiv({ cls: "ogantt-kcard-why" });
-      const days = deferred ? this.blockedDays(t) : undefined;
       if (days !== undefined) why.createSpan({ cls: "ogantt-kcard-age", text: tr().blockedFor(days), attr: { title: tr().attSince(tr().attBlocked, formatDate(t.blockedSince!, this.plugin.settings.dateFormat), days) } });
-      const said = (deferred && t.blocker) || stuck;
       // where a blocked task leads with its age, a held-up step says that it is a step (the task itself goes on)
-      if (said === stuck) why.createSpan({ cls: "ogantt-kcard-age", text: tr().stuckLabel(t.stuck ?? 1) });
+      if (said && said === stuck) why.createSpan({ cls: "ogantt-kcard-age", text: tr().stuckLabel(t.stuck ?? 1) });
       if (said) why.createSpan({ cls: "ogantt-kcard-why-text", text: said, attr: { dir: "auto", title: said === stuck ? tr().attStuck(stuck, t.stuck ?? 1) : said } });
     }
-    // People: the newest update under the work it is about (what moved · next · blocker), so nobody opens the note or asks
-    const update = this.layout === "team" ? this.notes.get(t.path)?.update : undefined;
+    // People: the newest update under the work it is about (what moved · next · blocker), so nobody opens the note or asks. Not on a coworker's
+    // card: an update is dated, and its day is news about the person (it is in the details)
+    const update = show.has("update") ? this.notes.get(t.path)?.update : undefined;
     if (update?.text) this.updateLine(card.createDiv({ cls: "ogantt-kcard-update" }), update);
     card.onclick = () => void this.openDetail(t.path);
     card.addEventListener("keydown", (e) => {
@@ -1714,6 +1770,7 @@ export class GanttView extends ItemView {
     this.tasks = collectTasks(this.app, this.plugin.settings, this.folder);
     await this.readCardSteps();
     await this.readNotes();
+    this.markSeen();
     this.ints = interruptions(this.tasks, this.plugin.settings.statuses, this.today());
     this.conflicts = this.lateTasks();
   }
@@ -2168,26 +2225,36 @@ export class GanttView extends ItemView {
   }
 
   // the filter row: add button + chips + match toggle
+  // the row under the bar: the filters in use, one chip each (a click edits it, × removes it), and on the Timeline the older finished work
+  // while it is shown (see historyChip). There only while something is in use: the Filter button opens everything else
   private renderFilterBar(): void {
     const host = this.filterHost;
     host.empty();
     const filters = this.filters;
-    // a leading label so the row reads as "Filters"
-    setIcon(host.createSpan({ cls: "ogantt-filterbar-ico" }), "filter");
+    this.filterBtn?.toggleClass("is-active", filters.length > 0 || (this.history && this.layout === "timeline" && this.older.n > 0));
+    host.toggle(filters.length > 0);
+    if (!filters.length) return;
     host.createSpan({ cls: "ogantt-filterbar-label", text: tr().dfLabel });
-    // presets (left, outside the frame)
-    const presetBtn = host.createEl("button", { cls: "ogantt-preset-btn clickable-icon" });
-    setIcon(presetBtn.createSpan({ cls: "ogantt-opt-ico" }), "bookmark");
-    presetBtn.createSpan({ text: tr().presetLabel });
-    setIcon(presetBtn.createSpan({ cls: "ogantt-preset-caret" }), "chevron-down");
-    presetBtn.onclick = () => this.openPresetMenu(presetBtn);
-    // a bordered group holding add-button + chips
     const group = host.createDiv({ cls: "ogantt-filter-group" });
-    // add a filter
-    const add = group.createEl("button", { cls: "ogantt-filter-add clickable-icon" });
-    setIcon(add.createSpan({ cls: "ogantt-opt-ico" }), "list-filter");
-    add.createSpan({ text: tr().dfAdd });
-    add.onclick = () => this.openAddFilterMenu(add);
+    // a preset as it was applied (My work, say) is one chip by its name: × clears it, a click opens the Filter menu
+    const same = JSON.stringify([filters, this.filterMatch]);
+    const preset = [...this.builtinPresets(), ...this.plugin.settings.filterPresets].find((p) => JSON.stringify([p.filters, p.filterMatch]) === same);
+    if (preset) {
+      const chip = group.createDiv({ cls: "ogantt-filter-chip" });
+      const open = chip.createEl("button", { cls: "ogantt-filter-chip-main" });
+      setIcon(open.createSpan({ cls: "ogantt-filter-chip-ico" }), "bookmark");
+      open.createSpan({ text: preset.name });
+      open.onclick = () => this.filterBtn && this.openFilterMenu(this.filterBtn);
+      const x = chip.createEl("button", { cls: "ogantt-filter-chip-x", attr: { "aria-label": tr().presetClear } });
+      setIcon(x, "x");
+      x.onclick = () => {
+        this.filters = [];
+        this.filterMatch = "all";
+        this.commitFilters();
+        this.focusAfterChip(0);
+      };
+      return;
+    }
     // active-filter chips (click to edit, × to remove)
     filters.forEach((f, i) => {
       const chip = group.createDiv({ cls: "ogantt-filter-chip" });
@@ -2197,7 +2264,11 @@ export class GanttView extends ItemView {
       open.onclick = () => this.openFilterEditor(chip, i);
       const x = chip.createEl("button", { cls: "ogantt-filter-chip-x", attr: { "aria-label": tr().dfRemove } });
       setIcon(x, "x");
-      x.onclick = () => { filters.splice(i, 1); this.commitFilters(); };
+      x.onclick = () => {
+        filters.splice(i, 1);
+        this.commitFilters();
+        this.focusAfterChip(i);
+      };
     });
     // with 2+ filters, a match-all/any toggle on the right
     if (filters.length >= 2) {
@@ -2212,18 +2283,30 @@ export class GanttView extends ItemView {
     }
   }
 
-  // the chip for folded past work (beside the filter chips; a click shows or folds it)
+  // the Timeline's folded past work: counted for the Filter menu (which shows or folds it), and a chip in the filter row while shown
   private historyChip(n: number, from: number): void {
-    const group = this.filterHost.querySelector(".ogantt-filter-group");
-    if (!group || !n) return;
+    this.older = { n, from };
+    if (!this.history || !n) return;
+    this.filterHost.toggle(true);
+    const group = this.filterHost.querySelector(".ogantt-filter-group") ?? this.filterHost.createDiv({ cls: "ogantt-filter-group" });
     const chip = group.createDiv({ cls: "ogantt-filter-chip ogantt-history-chip" });
     const btn = chip.createEl("button", { cls: "ogantt-filter-chip-main", attr: { title: tr().olderHint(formatDate(dayToStr(from), this.plugin.settings.dateFormat)) } });
     setIcon(btn.createSpan({ cls: "ogantt-filter-chip-ico" }), "archive");
-    btn.createSpan({ text: this.history ? tr().hideOlder(n) : tr().olderDone(n) });
-    btn.onclick = () => {
-      this.history = !this.history;
+    btn.createSpan({ text: tr().olderShown(n) });
+    const x = chip.createEl("button", { cls: "ogantt-filter-chip-x", attr: { "aria-label": tr().hideOlder(n) } });
+    setIcon(x, "x");
+    btn.onclick = x.onclick = () => {
+      this.history = false;
       this.rerender();
+      this.focusAfterChip(Infinity);
     };
+  }
+
+  // after a chip of the filter row is removed, the keyboard focus goes to the chip now in its place (the last one, past the end), and to the
+  // Filter button once the row is gone, so it is never dropped on the page
+  private focusAfterChip(i: number): void {
+    const xs = Array.from(this.filterHost.querySelectorAll<HTMLElement>(".ogantt-filter-chip-x")).filter((x) => x.isShown());
+    (xs[Math.min(i, xs.length - 1)] ?? this.filterBtn)?.focus();
   }
 
   // "Add filter" → field picker
@@ -2321,8 +2404,9 @@ export class GanttView extends ItemView {
     this.saveSoon(); // presets live in the plugin settings, not in the layout like a tab's filters
   }
 
-  // presets popover
-  private openPresetMenu(anchor: HTMLElement): void {
+  // the Filter button's popover: the presets (My work first), a filter of one's own, and on the Timeline its older finished work; with
+  // filters in use, saving them as a preset and clearing them
+  private openFilterMenu(anchor: HTMLElement): void {
     const s = this.plugin.settings;
     openPopover(anchor, "ogantt-datemenu", (menu, close) => {
       menu.addClass("ogantt-presetmenu");
@@ -2330,7 +2414,8 @@ export class GanttView extends ItemView {
         menu.empty();
         // built-in
         menu.createDiv({ cls: "ogantt-preset-heading", text: tr().presetBuiltinHeading });
-        for (const p of this.builtinPresets()) {
+        const mine = tr().presetMyWork;
+        for (const p of this.builtinPresets().sort((a, b) => Number(b.name === mine) - Number(a.name === mine))) {
           menu.createEl("button", { cls: "ogantt-preset-item", text: p.name }).onclick = () => { this.applyPreset(p); close(); };
         }
         // user presets (apply on click, trash to delete)
@@ -2343,6 +2428,20 @@ export class GanttView extends ItemView {
             setIcon(del, "trash-2");
             del.onclick = () => { s.filterPresets.splice(i, 1); this.commitFilters(); this.saveSoon(); renderBody(); };
           });
+        }
+        menu.createDiv({ cls: "ogantt-preset-sep" });
+        // a filter of one's own: the field list opens under the Filter button, then the new chip's editor
+        const add = menu.createEl("button", { cls: "ogantt-preset-item" });
+        setIcon(add.createSpan({ cls: "ogantt-preset-item-ico" }), "plus");
+        add.createSpan({ text: `${tr().dfAdd}…` });
+        add.onclick = () => { close(); this.openAddFilterMenu(anchor); };
+        // the Timeline folds finished work from before its window: shown here on demand (a chip in the filter row says so while it is)
+        if (this.layout === "timeline" && this.older.n > 0) {
+          const row = menu.createEl("label", { cls: "ogantt-colmenu-item", attr: { title: tr().olderHint(formatDate(dayToStr(this.older.from), s.dateFormat)) } });
+          const cb = row.createEl("input", { type: "checkbox" });
+          cb.checked = this.history;
+          row.createSpan({ text: tr().showOlder(this.older.n) });
+          cb.onchange = () => { this.history = cb.checked; this.rerender(); close(); };
         }
         // when filters exist: save form + clear
         if (this.filters.length > 0) {
@@ -2530,13 +2629,14 @@ export class GanttView extends ItemView {
       new PickModal(this.app, folders, (f) => f || tr().vaultRoot, tr().menuOpen, (folder) =>
         void this.leaf.setViewState({ type: VIEW_TYPE_GANTT, active: true, state: { ...this.getState(), folder } })).open();
     };
-    // the layout switch (remembered per tab): planning on the Timeline, the daily scrum on the Board, people on Team
+    // the layout switch (remembered per tab): planning on the Timeline, the daily scrum on the Board, people on Team. Insights, a period-end
+    // tool of the team lead's, opens from the "⋯" menu (see onPaneMenu)
     this.layoutSeg = bar.createDiv({ cls: "ogantt-seg ogantt-layout", attr: { role: "group", "aria-label": tr().layoutAria } });
-    // Insights (how a period went against its plan) is a team lead tool: shown only where this computer turned them on (see useLayout)
-    for (const [l, icon, label] of [["timeline", "gantt-chart", tr().layoutTimeline], ["board", "kanban", tr().layoutBoard], ["team", "users", tr().layoutPeople], ["insights", "target", tr().layoutInsights]] as const) {
-      const b = this.layoutSeg.createEl("button", { attr: { "data-layout": l } });
+    for (const [l, icon, label] of [["timeline", "gantt-chart", tr().layoutTimeline], ["board", "kanban", tr().layoutBoard], ["team", "users", tr().layoutPeople]] as const) {
+      // named outright: in a narrow pane the names give way to the icons (see styles.css)
+      const b = this.layoutSeg.createEl("button", { attr: { "data-layout": l, "aria-label": label, title: label } });
       setIcon(b.createSpan({ cls: "ogantt-opt-ico" }), icon);
-      b.createSpan({ text: label });
+      b.createSpan({ cls: "ogantt-layout-label", text: label });
       b.onclick = () => this.switchLayout(l);
     }
     this.useLayout(this.layout);
@@ -2595,8 +2695,8 @@ export class GanttView extends ItemView {
         this.rerender(); // only the scale changed, so no disk read
       };
     }
-    // undo and redo as one segmented group
-    const history = bar.createDiv({ cls: "ogantt-seg ogantt-history", attr: { role: "group" } });
+    // undo and redo as one segmented group, there only while one of them can act (last in the left group, so nothing moves when it comes)
+    const history = (this.undoSeg = bar.createDiv({ cls: "ogantt-seg ogantt-history", attr: { role: "group" } }));
     // undo button
     const undo = history.createEl("button");
     setIcon(undo, "undo-2");
@@ -2611,8 +2711,15 @@ export class GanttView extends ItemView {
     this.redoBtn = redo;
     this.updateUndoButton();
 
-    // on the right: group by, colour by and the Display menu, built once since they don't depend on the data (so the Display menu's
-    // anchor survives redraws). Occasional switches and the columns live in the Display menu; reload and PNG export in the "⋯" menu
+    // on the right: Filter, Report and the Display menu, built once since they don't depend on the data (so the menus' anchors survive
+    // redraws). One Filter button holds every way of narrowing the board (My work and the other presets, a filter of one's own, the Timeline's
+    // older finished work); the filters in use show once, in the row under the bar, which is there only while one is
+    const filter = (this.filterBtn = bar.createEl("button", { cls: "ogantt-filter-btn ogantt-quiet", attr: { "aria-haspopup": "true", title: tr().filterButton } }));
+    setIcon(filter.createSpan({ cls: "ogantt-opt-ico" }), "list-filter");
+    filter.createSpan({ cls: "ogantt-opt-label", text: tr().filterButton });
+    setIcon(filter.createSpan({ cls: "ogantt-preset-caret" }), "chevron-down");
+    filter.onclick = () => this.openFilterMenu(filter);
+    // occasional switches and the columns live in the Display menu; reload and PNG export in the "⋯" menu
     // the status report, one click away where the team lead tools are on (everyone has it in the "⋯" menu and as a command)
     this.reportBtn = bar.createEl("button", { cls: "ogantt-report-btn ogantt-quiet", attr: { title: tr().reportTitle } });
     setIcon(this.reportBtn.createSpan({ cls: "ogantt-opt-ico" }), "clipboard-list");
@@ -2634,6 +2741,8 @@ export class GanttView extends ItemView {
     menu.addItem((i) => i.setTitle(tr().aiOpen).setIcon("sparkles").onClick(() => void this.plugin.openAi()));
     menu.addItem((i) => i.setTitle(tr().workPlanExport).setIcon("presentation").onClick(() => this.exportWorkPlan()));
     menu.addItem(i => i.setTitle("Export plan vs actual (PPTX)…").setIcon("presentation").onClick(() => void this.exportActual()));
+    // how a period went against its plan: a team lead tool, opened at the period's end (the layout switch leaves it)
+    if (isLead(this.app)) menu.addItem((i) => i.setTitle(tr().layoutInsights).setIcon("target").setChecked(this.layout === "insights").onClick(() => this.switchLayout("insights")));
     menu.addItem((i) => i.setTitle(tr().exportPng).setIcon("image-down").onClick(() => void this.exportPng()));
     menu.addItem((i) => i.setTitle(tr().reloadAria).setIcon("refresh-cw").onClick(() => void this.refresh()));
     super.onPaneMenu(menu, source);
@@ -3290,10 +3399,17 @@ export class GanttView extends ItemView {
     this.paintWindow?.();
   }
 
-  // enable or disable the undo and redo buttons
+  // show the undo and redo buttons only while they can act (their group goes when neither can); the keyboard focus moves to the other one
+  // when the one it is on goes
   private updateUndoButton(): void {
-    if (this.undoBtn) this.undoBtn.disabled = this.undoStack.length === 0;
-    if (this.redoBtn) this.redoBtn.disabled = this.redoStack.length === 0;
+    const [undo, redo] = [this.undoBtn, this.redoBtn];
+    if (!undo || !redo) return;
+    const focused = undo.doc.activeElement;
+    undo.hidden = this.undoStack.length === 0;
+    redo.hidden = this.redoStack.length === 0;
+    if (this.undoSeg) this.undoSeg.hidden = undo.hidden && redo.hidden;
+    if (focused === undo && undo.hidden && !redo.hidden) redo.focus();
+    else if (focused === redo && redo.hidden && !undo.hidden) undo.focus();
   }
 
   // ----- table + timeline in one CSS grid; sticky heads/left column keep rows aligned. Only rows near the viewport become DOM -----
@@ -4512,8 +4628,9 @@ export class GanttView extends ItemView {
       for (const [path, lanes] of read) {
         const cards = lanes.flatMap((l) => l.cards);
         const doneLanes = lanes.filter((l) => l.done).map((l) => l.title).join("|");
-        const { on, changed } = (seen[path] = seeSteps(seen[path], cards, dayToStr(today), dayToStr(today - 30), stepsSig(lanes), doneLanes));
+        const { on, changed, since } = (seen[path] = seeSteps(seen[path], cards, dayToStr(today), dayToStr(today - 30), stepsSig(lanes), doneLanes));
         steps.get(path)!.changed = changed;
+        steps.get(path)!.since = since;
         steps.get(path)!.done = cards.flatMap((c) => {
           const card = cardLabel(c.text);
           const day = c.done ? cardDoneOn(c.text) ?? on[card] : undefined;
@@ -4525,25 +4642,36 @@ export class GanttView extends ItemView {
     this.cardSteps = steps;
   }
 
-  // the execution board cue (one per row): the current or next card, else "Board". It opens the board in a new tab (separate from the row's click = details)
-  private boardCue(host: HTMLElement, t: Task): void {
+  // the execution board cue (one per row): what the task stands on, in words: "Now · the step being worked on", "Next · the step to take", or
+  // "Waiting · what for" when the whole task waits (see waitingFor); "All steps done" once every step is ticked, else "Steps". It opens the
+  // board in a new tab (separate from the row's click = details). `slim` (a coworker's card) leaves out the count of steps done
+  private boardCue(host: HTMLElement, t: Task, waiting = this.waitingFor(t), slim = false): void {
     const step = this.cardSteps.get(t.path)?.step;
     const ready = this.stepsReady(t);
-    const say = step?.card ? (step.now ? tr().nowStep : tr().nextStep) : null;
-    const text = say ? say(isolate(step!.card!)) : ready ? tr().stepsAllDone : tr().boardCue;
-    const hint = [tr().openBoardHint, t.cards ? tr().cardsChecked(t.cards.done, t.cards.total) : "", step?.stage ? isolate(step.stage) : ""].filter(Boolean).join(" · ");
-    const cue = host.createEl("button", { cls: "ogantt-board-cue" + (ready ? " is-ready" : ""), attr: { "aria-label": `${text} · ${hint}`, title: `${text}\n${hint}`, tabindex: "-1" } });
-    setIcon(cue.createSpan({ cls: "ogantt-board-cue-icon", attr: { "aria-hidden": "true" } }), KIND_ICON.kanban);
-    // the card text keeps its own direction and is cut at its own end (a Hebrew card keeps its beginning); the translated words go around it
-    // in the row only the board icon and the card text (readable when narrow); "Next card / Current card" goes into the tooltip and the label
-    if (t.cards) cue.createSpan({ cls: "ogantt-board-cue-count", text: `${t.cards.done}/${t.cards.total}` });
+    const word = waiting !== undefined ? tr().cueWaiting : step?.card ? (step.now ? tr().cueNow : tr().cueNext) : "";
     // a card starting with the row's own name doesn't repeat it ("DB Adapter — x" → "x")
-    const card = say ? withoutName(step!.card!, t.name) : text;
-    cue.createSpan({ cls: "ogantt-board-cue-text", text: card, attr: { dir: "auto" } });
+    const said = waiting ?? (step?.card ? withoutName(step.card, t.name) : ready ? tr().stepsAllDone : tr().boardCue);
+    const text = word ? (said ? `${word} · ${isolate(said)}` : word) : said;
+    const hint = [tr().openBoardHint, t.cards ? tr().cardsChecked(t.cards.done, t.cards.total) : "", step?.stage ? isolate(step.stage) : ""].filter(Boolean).join(" · ");
+    const cue = host.createEl("button", { cls: "ogantt-board-cue" + (ready ? " is-ready" : "") + (waiting !== undefined ? " is-waiting" : ""), attr: { "aria-label": `${text} · ${hint}`, title: `${text}\n${hint}`, tabindex: "-1" } });
+    setIcon(cue.createSpan({ cls: "ogantt-board-cue-icon", attr: { "aria-hidden": "true" } }), KIND_ICON.kanban);
+    if (t.cards && !slim) cue.createSpan({ cls: "ogantt-board-cue-count", text: `${t.cards.done}/${t.cards.total}` });
+    // the word in the interface's direction, the card text in its own, cut at its own end (a Hebrew card keeps its beginning). The Timeline's
+    // narrow name column shows only "Waiting" (it changes what the text means); "Now" and "Next" are in its tooltip and label
+    if (word && (this.layout !== "timeline" || waiting !== undefined)) cue.createSpan({ cls: "ogantt-board-cue-word", text: said ? `${word} ·` : word });
+    if (said) cue.createSpan({ cls: "ogantt-board-cue-text", text: said, attr: { dir: "auto" } });
     cue.addEventListener("click", (e) => {
       e.stopPropagation(); // not the row's click (which opens the details)
       this.openTask(t.path, Keymap.isModEvent(e) || "tab");
     });
+  }
+
+  // a blocked plain note's one line on a coworker's card: what it waits for, in the words of the step line
+  private waitLine(host: HTMLElement, said: string): void {
+    const text = said ? `${tr().cueWaiting} · ${isolate(said)}` : tr().cueWaiting;
+    const line = host.createSpan({ cls: "ogantt-board-cue ogantt-wait-line is-waiting", attr: { title: text, "aria-label": text } });
+    line.createSpan({ cls: "ogantt-board-cue-word", text: said ? `${tr().cueWaiting} ·` : tr().cueWaiting });
+    if (said) line.createSpan({ cls: "ogantt-board-cue-text", text: said, attr: { dir: "auto" } });
   }
 
   // every step of a Kanban task is ticked while the task itself is still open: it waits for someone to close it
@@ -4585,6 +4713,10 @@ export class GanttView extends ItemView {
       const r = exceptionsOf(c, statuses, today, this.conflicts, this.ints);
       if (r.length) lines.push([null, tr().attSubtask(isolate(c.name), r.map((e) => EXC_TEXT[e]()).join(", "))]);
     }
+    // started work with no news for a work week: its owner sees the day the team lead's mark counts from (coworkers don't)
+    const me = this.me();
+    const quiet = isLead(this.app) || (!!me && t.assignees.some((a) => linkLabel(a) === me)) ? this.quietOf(t) : undefined;
+    if (quiet) lines.push([null, quiet.last ? tr().quietSince(formatDate(quiet.last, this.plugin.settings.dateFormat), quiet.days) : tr().quietNone]);
     const resumable = this.resumable(t);
     if (!lines.length && !resumable.length) return;
     const box = d.createDiv({ cls: "ogantt-attention" + (list[0] ? ` is-${list[0]}` : ""), attr: { role: "note" } });
@@ -4901,8 +5033,10 @@ export class GanttView extends ItemView {
         await writeDates(this.app, this.plugin.settings, created[0], today, today, false);
       }
       if (todo) await writeField(this.app, created[0], keys.status, todo);
-      // a tab filtered to one person (My work) gives them the task, so it shows where it was made
-      const owner = this.filterOwner();
+      // a tab filtered to one person (My work) gives them the task, so it shows where it was made; else a worker's new task is theirs (a team
+      // lead's waits for the person it is for)
+      const me = this.me();
+      const owner = this.filterOwner() ?? (me && !isLead(this.app) ? this.assigneeList().find((a) => linkLabel(a) === me) ?? me : undefined);
       if (owner) await editListField(this.app, created[0], keys.assignee, owner, true);
       return { created };
     });
@@ -5543,7 +5677,7 @@ export class GanttView extends ItemView {
       const val = chip.createEl("button", { cls: "ogantt-date-val", attr: { "data-focus": `date-${which}` } });
       const x = chip.createEl("button", { cls: "ogantt-date-x clickable-icon" });
       setIcon(x, "x");
-      x.setAttr("aria-label", tr().clearDate);
+      x.setAttr("aria-label", tr().clearWhich(which === "start" ? tr().colStart : tr().colDue)); // which date, not just "Clear"
       const paint = () => {
         const iso = state[which];
         // × visibility is handled by CSS via .is-empty
@@ -5582,7 +5716,7 @@ export class GanttView extends ItemView {
       const inp = wrap.createEl("input", { cls: "ogantt-time-input", type: "time" });
       const btn = wrap.createEl("button", { cls: "clickable-icon ogantt-time-btn", attr: { "data-focus": `time-${which}` } });
       setIcon(btn, "clock");
-      btn.setAttr("aria-label", tr().fieldTime);
+      btn.setAttr("aria-label", tr().timeWhich(which === "start" ? tr().colStart : tr().colDue)); // which time, not just "Time"
       const paint = () => {
         inp.value = times[which];
         const dis = !state[which] || (which === "start" && t.milestone);

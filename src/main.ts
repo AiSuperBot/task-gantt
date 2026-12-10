@@ -1,6 +1,6 @@
 import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
 import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab } from "./settings";
-import { GanttView } from "./view";
+import { GanttView, SEEN_KEY } from "./view";
 import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
 import { t } from "./i18n";
 import { collectTasks, inferStatusGroup, movePaths } from "./model";
@@ -180,6 +180,13 @@ export default class GanttPlugin extends Plugin {
       moved = true;
     }
     if (moved) void this.saveData(this.settings);
+    // the day this computer first saw each task (kept on this computer) follows too, so a rename doesn't start the quiet mark's week again
+    const seen = this.app.loadLocalStorage(SEEN_KEY) as Record<string, string> | null;
+    const under = (path: string) => path === from || path.startsWith(from + "/");
+    if (!seen || !Object.keys(seen).some(under)) return;
+    const next: Record<string, string> = {};
+    for (const [path, day] of Object.entries(seen)) next[under(path) ? to + path.slice(from.length) : path] = day;
+    this.app.saveLocalStorage(SEEN_KEY, next);
   }
 
   // after a status is renamed, re-key what is remembered by its name: the heading icon and collapsed headings ("status:<name>");

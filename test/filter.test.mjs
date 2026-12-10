@@ -1,5 +1,5 @@
 // Tests for filter matching (matchFilter / applyFilters) and group remapping (regroup)
-import { matchFilter, applyFilters, regroup, besideHeading, isOverdue, isUrgent, interruptions, runningWorkOf, attentionOf, exceptionsOf, nextToStart, openCounts, subtaskSummary, urgentFirst, tagSpelling } from "./filter.mjs";
+import { matchFilter, applyFilters, regroup, besideHeading, isOverdue, isUrgent, interruptions, runningWorkOf, attentionOf, exceptionsOf, nextToStart, openCounts, subtaskSummary, urgentFirst, tagSpelling, waitingFor } from "./filter.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -198,6 +198,17 @@ check("in 'any' mode an empty name filter doesn't let everything through", names
 const bare = { ...ALL[0], bare: true };
 check("detail is missing: an empty note matches, a written one or an unread one doesn't",
   matchFilter(bare, cat("detail", "is", ["missing"]), STATUSES, TODAY) && !matchFilter({ ...bare, bare: false }, cat("detail", "is", ["missing"]), STATUSES, TODAY) && !matchFilter(ALL[0], cat("detail", "is", ["missing"]), STATUSES, TODAY));
+
+// "Waiting" only when the whole task waits: a blocked status (with its reason, else the steps held up), or a board with no step left to take
+{
+  const S = [...STATUSES, { id: "blocked", label: "Blocked", color: "#f00", group: "deferred" }];
+  const board = (o) => task({ name: "Board", kind: "kanban", status: "todo", ...o });
+  check("waiting: a blocked status says its reason", waitingFor(task({ name: "N", status: "blocked", blocker: "security sign-off" }), S, undefined, "") === "security sign-off");
+  check("waiting: a blocked status without a reason says the steps held up, else nothing more", waitingFor(board({ status: "blocked" }), S, "next", "licence") === "licence" && waitingFor(task({ name: "N", status: "blocked" }), S, undefined, "") === "");
+  check("waiting: a board whose only open steps are held up waits for them", waitingFor(board({}), S, undefined, "licence") === "licence");
+  check("waiting: one step held up while another can be taken is not waiting", waitingFor(board({}), S, "restore script", "licence") === undefined);
+  check("waiting: a plain note, a board with nothing held up, or finished work never waits", waitingFor(task({ name: "N", status: "todo" }), S, undefined, "x") === undefined && waitingFor(board({}), S, undefined, "") === undefined && waitingFor(board({ status: "done" }), S, undefined, "licence") === undefined);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

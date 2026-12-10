@@ -64,7 +64,6 @@ interface Strings {
   dfMatchAll: string; // match all
   dfMatchAny: string; // match any
   // filter presets
-  presetLabel: string; // presets button
   presetBuiltinHeading: string; // built-in heading
   presetUserHeading: string; // saved heading
   presetNamePlaceholder: string; // preset name
@@ -280,11 +279,20 @@ interface Strings {
   insShowAll: (n: number) => string;
   insCopy: string;
   insCopied: string;
-  // the quiet cue on People (team lead tools)
+  // the quiet mark on a mission's card (team lead tools), and the same day in its owner's details
   quietLabel: (n: number) => string;
-  quietHint: (name: string, day: string, n: number) => string;
-  quietNever: (name: string) => string;
+  quietHint: (day: string, n: number) => string;
+  quietNever: string;
   quietNone: string;
+  quietSince: (day: string, n: number) => string;
+  // the step line's word before the step: being worked on, the next to take, or what the whole task waits for
+  cueNow: string;
+  cueNext: string;
+  cueWaiting: string;
+  you: string; // marks your own card on People
+  filterButton: string; // the toolbar's Filter button
+  showOlder: (n: number) => string; // the Filter menu: show the Timeline's older finished work
+  olderShown: (n: number) => string; // its chip in the filter row while shown
   // needs detail: open tasks whose note is still empty
   presetNeedsDetail: string;
   fieldDetail: string;
@@ -445,6 +453,8 @@ interface Strings {
   fieldDates: string;
   fieldTime: string;
   clearDate: string;
+  clearWhich: (date: string) => string; // the × of one date in the details ("Clear start")
+  timeWhich: (date: string) => string; // the clock button of one date's time ("Start time")
   // empty state
   emptyMessage: (folder: string) => string;
   // detail panel
@@ -636,7 +646,7 @@ const STRINGS: Strings = {
   bodyChangedElsewhere: "This note changed elsewhere while you were editing it. Your text replaced it; Undo brings that version back.",
   vaultRoot: "Vault root",
   reloadAria: "Reload",
-  newTaskAria: "Add task",
+  newTaskAria: "New task", // the button's visible words, so a spoken "New task" finds it
   today: "Today",
   optGroupLabel: "Group by",
   optGroupFolder: "Folder",
@@ -675,6 +685,8 @@ const STRINGS: Strings = {
   fieldDates: "Dates",
   fieldTime: "Time",
   clearDate: "Clear",
+  clearWhich: (d) => `Clear ${d.toLowerCase()}`,
+  timeWhich: (d) => `${d} time`,
   depTooltip: (type) => `${type} dependency — click × to remove`,
   emptyMessage: (folder) => `No tasks (.md) found under “${folder}”.`,
   openAsNote: "Open as note",
@@ -842,7 +854,6 @@ const STRINGS: Strings = {
   dfMatchLabel: "Show items matching",
   dfMatchAll: "Match all",
   dfMatchAny: "Match any",
-  presetLabel: "Presets",
   presetBuiltinHeading: "Built-in",
   presetUserHeading: "Saved",
   presetNamePlaceholder: "Preset name…",
@@ -1070,9 +1081,17 @@ const STRINGS: Strings = {
   insCopy: "Copy",
   insCopied: "Copied. Paste it into a note or a message.",
   quietLabel: (n) => `No update in ${n} workdays`,
-  quietHint: (name, d, n) => `Nothing new on ${name}'s started work since ${d} (${n} workdays): no step added, changed or ticked, and no update written. Worth asking whether something is stuck.`,
-  quietNever: (name) => `Nothing new on ${name}'s started work yet: no step added, changed or ticked, and no update written.`,
+  quietHint: (d, n) => `Nothing new since ${d} (${n} workdays): no step added, changed or ticked, and no update written. Worth asking at the stand-up whether something is stuck.`,
+  quietNever: "Nothing new yet: no step added, changed or ticked, and no update written.",
   quietNone: "No update yet",
+  quietSince: (d, n) => `No update since ${d} (${n} workdays)`,
+  cueNow: "Now",
+  cueNext: "Next",
+  cueWaiting: "Waiting",
+  you: "You",
+  filterButton: "Filter",
+  showOlder: (n) => `Show ${n} older finished`,
+  olderShown: (n) => `${n} older finished shown`,
   presetNeedsDetail: "Needs detail",
   fieldDetail: "Detail",
   detailMissing: "Not written yet",

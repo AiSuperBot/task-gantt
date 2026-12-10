@@ -76,10 +76,12 @@ _Avoid_: Label, Category, Keyword
 
 **Report snapshot** — what a sent status report saw (each task's status group, due date, problems, finish day, and the health), kept in this computer's local storage per board. The next report's **changes** are measured against the last one sent before today: new problems, solved, dates moved, added, dropped and done.
 
-**Team lead tools** — the toolbar's Report button, Insights, the quiet cue and saving reports to a folder: switched on per computer (local storage), never by a shared settings file.
+**Team lead tools** — the toolbar's Report button, Insights (in the board's ⋯ menu), the quiet mark and saving reports to a folder: switched on per computer (local storage), never by a shared settings file. With them off, a coworker's card on People is cut to its one line (see **Step line**).
+
+**Step line** — what a task's card says it stands on, in words: *Now · step*, *Next · step*, or *Waiting · what for* when the whole task waits (a blocked status, or no step left that isn't held up). One step held up while another can be taken shows the next one.
 
 **Update** (status line) — a line in a task's note that starts with a date: what moved, what is next, what blocks. The details' Update field adds one dated today on top of the note's Status section; the newest shows on the task's card in People and under the field. Plain notes only: a Kanban task's steps are its update (ticked = what moved, the current step = next, a step in Blocked = the blocker), and any change to them is news.
 
 **Steps** — a Kanban task's cards. They say where the task stands, so its people don't set a status as well: it **reads as started** from the first ticked or moved step (worked out on every computer, never written; `noteStatus` keeps what the note holds), a step in a lane named like a Deferred status makes it **Blocked** for attention with the step as the reason (`stuck`), and with every step ticked it is **ready**: one click on Mark as Done closes it (a person closes a task, ticks don't).
 
-**Quiet** — a person whose started work shows no sign of progress (a change to a Kanban task's steps, an update on a plain note, the work starting) for a work week. **Bare** — a task whose note holds nothing but headings, comments, empty steps and updates; the Needs detail preset finds them.
+**Quiet** — started work that shows no sign of progress (a change to a Kanban task's steps, an update on a plain note, the work starting) for a work week, marked on its own card for the team lead. A computer says nothing about a task in its first five workdays with it (**first seen**, kept per computer and following renames), and work that waits as a whole is never quiet. **Bare** — a task whose note holds nothing but headings, comments, empty steps and updates; the Needs detail preset finds them.

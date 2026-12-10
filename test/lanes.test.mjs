@@ -1,5 +1,5 @@
 // Tests for the board's columns and the team's people
-import { boardColumns, boardWhen, byPerson, isSprint, reportSections } from "./lanes.mjs";
+import { boardColumns, boardWhen, byPerson, cardParts, isSprint, quietSince, reportSections } from "./lanes.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -73,6 +73,33 @@ check("report: done holds what was finished within the window; cancelled work is
 check("#sprint and #sprint/12 are sprint notes, in any case", isSprint(task({ name: "S", tags: ["sprint"] })) && isSprint(task({ name: "S", tags: ["Sprint/12"] })));
 check("#sprints and #sprint-planning are not", !isSprint(task({ name: "S", tags: ["sprints"] })) && !isSprint(task({ name: "S", tags: ["sprint-planning"] })));
 check("the Hebrew tag counts too: #ספרינט and #ספרינט/12, not #ספרינטים", isSprint(task({ name: "S", tags: ["ספרינט"] })) && isSprint(task({ name: "S", tags: ["ספרינט/12"] })) && !isSprint(task({ name: "S", tags: ["ספרינטים"] })));
+
+// ── what a mission's card shows ──
+{
+  const coworker = cardParts("team", true, false);
+  check("a coworker's People card shows its one line and the link to your work: no dated update, age, count, flag or quiet mark", [...coworker].sort().join() === "line,linked");
+  const own = cardParts("team", false, false);
+  const lead = cardParts("team", false, true);
+  check("your own People card keeps the newest update and its flags, without the team lead's quiet mark", own.has("update") && own.has("flags") && own.has("count") && !own.has("quiet"));
+  check("the team lead's People cards keep the update and add the quiet mark", lead.has("update") && lead.has("quiet"));
+  check("a Board card shows what was done since the stand-up instead of the update", cardParts("board", false, false).has("fresh") && !cardParts("board", false, false).has("update"));
+}
+
+// ── the quiet mark: a work week without news, and not before this computer has known the mission for one ──
+{
+  const day = (s) => Math.round(Date.parse(`${s}T00:00:00Z`) / 86400000);
+  const cal = { off: [5, 6] }; // Sunday to Thursday
+  const today = day("2026-12-10"); // a Thursday
+  const plain = ["2026-11-16", "2026-11-20"]; // a plain note: started 16 Nov, its last dated update 20 Nov
+  check("a plain-note mission first seen here today stays quiet, however old its dates", quietSince(plain, "2026-12-10", today, cal, 5) === undefined);
+  check("it stays quiet through its first five workdays here (first seen Sunday, Thursday is the fourth after)", quietSince(plain, "2026-12-06", today, cal, 5) === undefined);
+  check("without a first-seen day it stays quiet", quietSince(plain, undefined, today, cal, 5) === undefined);
+  const after = quietSince(plain, "2026-12-03", today, cal, 5);
+  check("after five workdays here, a plain note counts from its own last update, not from the first sight", after?.last === "2026-11-20" && after?.days === 15);
+  check("recent news keeps it quiet", quietSince(["2026-11-16", "2026-12-08"], "2026-12-03", today, cal, 5) === undefined);
+  const board = quietSince(["2026-11-16", "2026-12-03"], "2026-12-03", today, cal, 5);
+  check("a board counts from the day this computer started keeping its steps, when they haven't changed since", board?.last === "2026-12-03" && board?.days === 5);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

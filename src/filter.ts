@@ -85,6 +85,15 @@ export function isOpen(t: Task, statuses: StatusDef[]): boolean {
   return group !== "completed" && group !== "cancelled";
 }
 
+// what a whole task waits for: a blocked status's reason (else its steps held up, `stuck`; "" when neither is known), or, for a Kanban task
+// with no step left that can be taken (`next`, see kanbanStep), the steps held up in its Blocked lane. Undefined while the work can go on: one
+// step held up while another can be taken leaves the next one to take
+export function waitingFor(t: Task, statuses: StatusDef[], next: string | undefined, stuck: string): string | undefined {
+  if (!isOpen(t, statuses)) return undefined;
+  if (statusGroupOf(statuses, t.status) === "deferred") return t.blocker || stuck;
+  return t.kind === "kanban" && stuck && !next ? stuck : undefined;
+}
+
 // urgent interrupting work = a priority of urgent / expedite / דחוף (any case); any other value (high, …) is normal work
 const URGENT = new Set(["urgent", "expedite", "דחוף"]);
 export function isUrgent(t: Task): boolean {

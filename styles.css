@@ -189,34 +189,70 @@ button.ogantt-title {
   }
 }
 
-/* the view options (group by, colour by, Display) sit at the toolbar's right end */
+/* the right end of the bar: Filter, then the status report's button (team lead tools) and, on the Timeline, the Display menu */
+button.ogantt-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+/* a filter (or the Timeline's older finished work) in use: the button says so in the accent colour; the row under the bar says which */
+button.ogantt-filter-btn.is-active {
+  color: var(--text-accent);
+}
+.ogantt-board.is-insights button.ogantt-filter-btn {
+  display: none;
+}
+/* the view options (group by, colour by, Display) */
 .ogantt-options {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-  margin-left: auto;
   font-size: var(--font-ui-small);
 }
-/* the status report's button (team lead tools): at the bar's end in every layout, beside Display on the Timeline */
+/* the status report's button (team lead tools): beside Filter in every layout, at the bar's end on Insights */
 button.ogantt-report-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.ogantt-board.is-insights button.ogantt-report-btn {
   margin-inline-start: auto;
 }
 button.ogantt-report-btn[hidden] {
   display: none;
 }
-button.ogantt-report-btn:not([hidden]) + .ogantt-options {
-  margin-left: 0;
+/* undo and redo come only when one of them can act */
+.ogantt-seg[hidden] {
+  display: none;
 }
-/* the Timeline's bar is the fullest: before it would wrap, Report and then Display give way to their icons (the names stay as tooltips) */
+/* the Timeline's bar is the fullest: before it would wrap, Filter and Report and then Display give way to their icons (the names stay as
+   tooltips) */
 .ogantt-toolbar {
   container-type: inline-size;
 }
 @container (max-width: 1150px) {
-  .ogantt-board:not(.is-cards) .ogantt-report-btn .ogantt-opt-label {
+  .ogantt-board:not(.is-cards) .ogantt-report-btn .ogantt-opt-label,
+  .ogantt-board:not(.is-cards) .ogantt-filter-btn .ogantt-opt-label {
+    display: none;
+  }
+}
+/* the card layouts' bar (People, Board) in a narrow pane: Report, then Filter, then the layout names and "New task" give way to their icons
+   before it would wrap (each keeps its name as a tooltip and as its accessible name) */
+@container (max-width: 670px) {
+  .ogantt-board.is-cards .ogantt-report-btn .ogantt-opt-label {
+    display: none;
+  }
+}
+@container (max-width: 620px) {
+  .ogantt-board.is-cards .ogantt-filter-btn .ogantt-opt-label {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .ogantt-layout .ogantt-layout-label,
+  .ogantt-add-label {
     display: none;
   }
 }
@@ -325,24 +361,15 @@ button.ogantt-opt-gear {
 }
 
 /* ── unified filter ── */
-/* the filter row under the legend */
+/* the row of filters in use, under the legend (there only while one is; the toolbar's Filter button opens the rest) */
 .ogantt-filterbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px 8px;
+  padding: 6px 10px 8px;
 }
-/* leading "Filter" label */
-.ogantt-filterbar-ico {
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-muted);
-}
-.ogantt-filterbar-ico svg {
-  width: 15px;
-  height: 15px;
-}
+/* leading "Filters" label */
 .ogantt-filterbar-label {
   color: var(--text-muted);
   font-size: 0.9em;
@@ -359,22 +386,7 @@ button.ogantt-opt-gear {
   align-items: center;
   gap: 6px;
 }
-/* presets button (leftmost of the filter row) */
-.ogantt-preset-btn,
-.ogantt-filter-add {
-  min-height: 24px;
-}
-.ogantt-preset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.ogantt-preset-btn:hover {
-  color: var(--text-normal);
-}
+/* the caret of a button that opens a menu (Filter, Display) */
 .ogantt-preset-caret {
   display: inline-flex;
   align-items: center;
@@ -382,18 +394,6 @@ button.ogantt-opt-gear {
 .ogantt-preset-caret svg {
   width: 13px;
   height: 13px;
-}
-/* the "Add filter" button */
-.ogantt-filter-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.ogantt-filter-add:hover {
-  color: var(--text-normal);
 }
 /* a chip for one active filter */
 .ogantt-filter-chip {
@@ -2150,6 +2150,20 @@ button.ogantt-board-cue:hover {
 .ogantt-board-cue-count:not(:last-child)::after {
   content: " ·";
 }
+/* before a word ("Next · step") the count needs no dot of its own */
+.ogantt-board-cue-count:has(+ .ogantt-board-cue-word)::after {
+  content: none;
+}
+/* the step line's word: what the step is to the task (being worked on, the next to take, or what the whole task waits for) */
+.ogantt-board-cue-word {
+  flex: none;
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+}
+/* a whole task waiting: the warning colour on the icon only (text in it would be too light on a white card) */
+.ogantt-board-cue.is-waiting .ogantt-board-cue-icon {
+  color: var(--color-orange);
+}
 .ogantt-board-cue-text {
   flex: 0 1000 auto;
   min-width: 0;
@@ -3185,13 +3199,23 @@ button.ogantt-kb-more:hover {
 .ogantt-kcard-foot .ogantt-exc {
   font-size: var(--font-ui-smaller);
 }
+/* in a card the step line flows as text: a long step goes on under its word, from the line's start, in its own direction */
 .ogantt-kcard-foot .ogantt-board-cue {
+  display: block;
   height: auto;
   max-width: 100%;
   margin: 0;
   padding: 2px 4px;
+  font-size: inherit; /* the card's own size, the same for the button and a waiting note's line */
   white-space: normal;
   text-align: start;
+  line-height: 1.4;
+}
+.ogantt-kcard-foot .ogantt-board-cue > :not(:last-child) {
+  margin-inline-end: 4px;
+}
+.ogantt-kcard-foot .ogantt-board-cue-icon {
+  vertical-align: -2px;
 }
 .ogantt-kcard-foot .ogantt-board-cue-text {
   overflow-wrap: anywhere;
@@ -3271,6 +3295,14 @@ button.ogantt-kb-more:hover {
   font-weight: var(--font-semibold);
   letter-spacing: -0.005em;
   unicode-bidi: plaintext;
+}
+/* your own card: "You" after your name */
+.ogantt-pcard-you {
+  padding: 0 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
 }
 .ogantt-pcard-label {
   margin-top: 4px;
@@ -3356,9 +3388,8 @@ button.ogantt-whoami-person {
   min-width: 0;
 }
 
-/* ---- People: the quiet cue (team lead tools), an exception only: a soft amber pill at the end of the person's line ---- */
+/* ---- the quiet mark on a mission's card (team lead tools), an exception only: a soft amber pill among the card's tags ---- */
 .ogantt-pcard-quiet {
-  margin-inline-start: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;

@@ -23,8 +23,8 @@ Targets (not results): overview answers within 10 seconds; a visible task to its
 
 ## Team leader
 
-- L1. "Who is blocked or interrupted, and by what?" (expect: Team preset, the tag, and the panel's *Interrupted by Hotfix login (Dana)*)
-- L2. "Which person has the most open work?" (expect: the heading counts under Team)
+- L1. "Who is blocked or interrupted, and by what?" (expect: People, the tag, and the panel's *Interrupted by Hotfix login (Dana)*)
+- L2. "Which person has the most open work?" (expect: the People cards, or the heading counts grouped by assignee)
 - L3. "Mark Hotfix login as urgent work interrupting Dana." (expect: the Priority row's button; in the chooser, pick DB Adapter and not the shared task)
 
 ## Team member (as Dana)
@@ -33,6 +33,15 @@ Targets (not results): overview answers within 10 seconds; a visible task to its
 - M2. "Move the error-handling card before the adapter card." (expect: drag on the Kanban board; back on the Gantt the cue names the moved card)
 - M3. "Hotfix login and DB outage both interrupted DB Adapter. Finish Hotfix login, then DB outage, then return to your normal work." (expect: no Resume after the first; **Resume DB Adapter** after the second; the board opens; DB Adapter's status is unchanged)
 - M4. With the Kanban plugin disabled: "Open the DB Adapter board and reorder a card." (expect: the notice explains Markdown lanes and list items)
+
+## Team member on People (as Dana, team lead tools off)
+
+- W1. "What is your next step, and is anything of yours waiting?" (expect: the board opens on People, your card first and marked *You*; the card's line *Now · …*, *Next · …* or *Waiting · …*, named within 10 seconds)
+- W2. "Open that mission's checklist." (expect: the step line or **Open board**, within two actions)
+- W3. "Mark the step done, then take it back." (expect: one tick moves it to Done; one untick brings it back)
+- W4. "Does a coworker need something from you?" (expect: *waits on you* on their card, which shows only their work under way)
+- W5. "Add a new mission of yours." (expect: **New task**; it shows on your own card)
+- W6. With the keyboard only: "Show only your work, then everything again." (expect: **Filter** → *My work*; Tab to the chip's ×, Enter; the focus is back on **Filter**)
 
 ## Read-only and refresh
 
