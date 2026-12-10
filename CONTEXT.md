@@ -74,7 +74,9 @@ _Avoid_: Label, Category, Keyword
 
 **Outcome** — where a task ended up relative to a plan for a quarter or half: on time, late, carried over, dropped, still open or added during the period. The export uses the board’s workweek to count slips.
 
-**Report snapshot** — what a sent status report saw (each task's status group, due date, problems, finish day, and the health), kept in this computer's local storage per board. The next report's **changes** are measured against the last one sent before today: new problems, solved, dates moved, added, dropped and done.
+**Report snapshot** — what a sent status report saw (each task's status group, due date, problems, finish day, the health, its asks and the note it was saved as), taken once per report however often it is copied, saved or retried, and kept in this computer's local storage per board: the last one sent before today and today's. The next report's **changes** are measured against the last one sent before today: new problems, solved (a blocker cleared while the work stays overdue says so), dates moved, added, dropped and done.
+
+**Ask** — a request in a report's *What I need from you* (a decision, an approval, help). It carries into the next report with the day it was first asked until someone ticks it once, in the note it was first saved in or in the last one. An ask is its whole text: *Approve access* and *Approve access to QA* are two.
 
 **Team lead tools** — the toolbar's Report button, Insights (in the board's ⋯ menu), the quiet mark and saving reports to a folder: switched on per computer (local storage), never by a shared settings file. With them off, a coworker's card on People is cut to its one line (see **Step line**).
 
