@@ -1,5 +1,5 @@
 import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
-import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab } from "./settings";
+import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab, isLead } from "./settings";
 import { GanttView, SEEN_KEY, SHOTS_KEY } from "./view";
 import { moveShots, readShots } from "./report";
 import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
@@ -46,7 +46,12 @@ export default class GanttPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
       if (leaf?.view instanceof GanttView) { this.recentBoard = leaf.view; this.scheduleFacts(); }
     }));
-    this.addCommand({ id: "open-ai", name: t().aiOpen, callback: () => void this.openAi() });
+    // the plan assistant is a team lead tool: listed only where they are on
+    this.addCommand({ id: "open-ai", name: t().aiOpen, checkCallback: (checking) => {
+      if (!isLead(this.app)) return false;
+      if (!checking) void this.openAi();
+      return true;
+    } });
     // Page preview for links in the body and assignee
     this.registerHoverLinkSource(VIEW_TYPE_GANTT, { display: "Task Gantt", defaultMod: true });
 
@@ -61,15 +66,17 @@ export default class GanttPlugin extends Plugin {
       callback: () => void this.activateView(this.currentFolder()),
     });
 
-    // commands for the board in front (only while one is): export as PNG, and reload (moved from the toolbar to the "⋯" menu, so it can take a hotkey too)
-    const boardCommand = (id: string, name: string, run: (view: GanttView) => void) => this.addCommand({ id, name, checkCallback: (checking) => {
+    // commands for the board in front (only while one is): export as PNG, and reload (moved from the toolbar to the "⋯" menu, so it can take a hotkey too);
+    // the team lead tools' commands only where they are on
+    const boardCommand = (id: string, name: string, run: (view: GanttView) => void, lead = false) => this.addCommand({ id, name, checkCallback: (checking) => {
       const view = this.app.workspace.getActiveViewOfType(GanttView);
-      if (view && !checking) run(view);
-      return !!view;
+      if (!view || (lead && !isLead(this.app))) return false;
+      if (!checking) run(view);
+      return true;
     } });
-    boardCommand("status-report", `${t().reportTitle}…`, (view) => view.openReport());
-    boardCommand("export-plan-actual", "Export plan vs actual (PPTX)…", view => void view.exportActual());
-    boardCommand("export-work-plan", t().workPlanExport, (view) => view.exportWorkPlan());
+    boardCommand("status-report", `${t().reportTitle}…`, (view) => view.openReport(), true);
+    boardCommand("export-plan-actual", "Export plan vs actual (PPTX)…", view => void view.exportActual(), true);
+    boardCommand("export-work-plan", t().workPlanExport, (view) => view.exportWorkPlan(), true);
     boardCommand("export-png", t().exportPng, (view) => void view.exportPng());
     boardCommand("reload-board", t().reloadAria, (view) => void view.refresh());
 
@@ -119,6 +126,7 @@ export default class GanttPlugin extends Plugin {
     // notification scheduler: every minute, send triggers that arrived since the last check.
     // triggers missed while Obsidian was closed are skipped (no burst on startup).
     this.app.workspace.onLayoutReady(() => {
+      if (!isLead(this.app)) this.app.workspace.detachLeavesOfType(VIEW_TYPE_AI); // an assistant left open before the tools were off
       this.lastNotifyCheck = Date.now();
       let lastDay = todayIndex(new Date(),this.settings.tz);
       this.scheduleFacts();
@@ -315,9 +323,12 @@ export default class GanttPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) leaf.view.rerender();
   }
 
-  // a change kept on this computer only (team lead tools): every open board reloads, reading what the change needs
+  // the team lead tools were switched on this computer: every open board reloads, reading what the change needs, the facts file follows, and
+  // the plan assistant closes when they are off
   redrawBoards(): void {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) void leaf.view.refresh();
+    this.scheduleFacts();
+    if (!isLead(this.app)) this.app.workspace.detachLeavesOfType(VIEW_TYPE_AI);
   }
 
   // settings changed on another device (sync): reload them into open boards and the settings tab, so this window's old copy never overwrites them
@@ -350,7 +361,8 @@ export default class GanttPlugin extends Plugin {
   scheduleFacts(): void {
     this.factsRevision++;
     window.clearTimeout(this.factsTimer);
-    if (!this.disposed && this.settings.aiDataFile) this.factsTimer = window.setTimeout(() => void this.writeFacts(), 3000);
+    // a team lead tool: a facts path in a settings file copied to the team writes nothing there
+    if (!this.disposed && this.settings.aiDataFile && isLead(this.app)) this.factsTimer = window.setTimeout(() => void this.writeFacts(), 3000);
   }
   private async writeFacts(): Promise<void> {
     if (this.factsBusy || this.disposed) return;

@@ -78,7 +78,7 @@ _Avoid_: Label, Category, Keyword
 
 **Ask** — a request in a report's *What I need from you* (a decision, an approval, help). It carries into the next report with the day it was first asked until someone ticks it once, in the note it was first saved in or in the last one. An ask is its whole text: *Approve access* and *Approve access to QA* are two.
 
-**Team lead tools** — the toolbar's Report button, Insights (in the board's ⋯ menu), the quiet mark and saving reports to a folder: switched on per computer (local storage), never by a shared settings file. With them off, a coworker's card on People is cut to its one line (see **Step line**).
+**Team lead tools** — the status report (its toolbar button, ⋯ menu entry and command) and saving it to a folder, Insights, the work plan and plan vs actual decks, the plan assistant with its settings, the board facts file and the quiet mark: switched on per computer (local storage), never by a shared settings file, and off until then, so none of them shows. With them off, a coworker's card on People is cut to its one line (see **Step line**).
 
 **Step line** — what a task's card says it stands on, in words: *Now · step*, *Next · step*, or *Waiting · what for* when the whole task waits (a blocked status, or no step left that isn't held up). One step held up while another can be taken shows the next one.
 

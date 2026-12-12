@@ -2800,7 +2800,7 @@ export class GanttView extends ItemView {
     setIcon(filter.createSpan({ cls: "ogantt-preset-caret" }), "chevron-down");
     filter.onclick = () => this.openFilterMenu(filter);
     // occasional switches and the columns live in the Display menu; reload and PNG export in the "⋯" menu
-    // the status report, one click away where the team lead tools are on (everyone has it in the "⋯" menu and as a command)
+    // the status report, a team lead tool: one click away where they are on (also in the "⋯" menu and as a command there)
     this.reportBtn = bar.createEl("button", { cls: "ogantt-report-btn ogantt-quiet", attr: { title: tr().reportTitle } });
     setIcon(this.reportBtn.createSpan({ cls: "ogantt-opt-ico" }), "clipboard-list");
     this.reportBtn.createSpan({ cls: "ogantt-opt-label", text: tr().reportShort });
@@ -2815,14 +2815,17 @@ export class GanttView extends ItemView {
     display.onclick = () => this.openDisplayMenu(display);
   }
 
-  // the view's "⋯" menu: export as PNG and reload (not frequent enough for the toolbar)
+  // the view's "⋯" menu: export as PNG and reload (not frequent enough for the toolbar), and the team lead tools where they are on (off by
+  // default: none of them shows to the team)
   onPaneMenu(menu: Menu, source: string): void {
-    menu.addItem((i) => i.setTitle(`${tr().reportTitle}…`).setIcon("clipboard-list").onClick(() => this.openReport()));
-    menu.addItem((i) => i.setTitle(tr().aiOpen).setIcon("sparkles").onClick(() => void this.plugin.openAi()));
-    menu.addItem((i) => i.setTitle(tr().workPlanExport).setIcon("presentation").onClick(() => this.exportWorkPlan()));
-    menu.addItem(i => i.setTitle("Export plan vs actual (PPTX)…").setIcon("presentation").onClick(() => void this.exportActual()));
-    // how a period went against its plan: a team lead tool, opened at the period's end (the layout switch leaves it)
-    if (isLead(this.app)) menu.addItem((i) => i.setTitle(tr().layoutInsights).setIcon("target").setChecked(this.layout === "insights").onClick(() => this.switchLayout("insights")));
+    if (isLead(this.app)) {
+      menu.addItem((i) => i.setTitle(`${tr().reportTitle}…`).setIcon("clipboard-list").onClick(() => this.openReport()));
+      menu.addItem((i) => i.setTitle(tr().aiOpen).setIcon("sparkles").onClick(() => void this.plugin.openAi()));
+      menu.addItem((i) => i.setTitle(tr().workPlanExport).setIcon("presentation").onClick(() => this.exportWorkPlan()));
+      menu.addItem(i => i.setTitle("Export plan vs actual (PPTX)…").setIcon("presentation").onClick(() => void this.exportActual()));
+      // how a period went against its plan, opened at the period's end (the layout switch leaves it)
+      menu.addItem((i) => i.setTitle(tr().layoutInsights).setIcon("target").setChecked(this.layout === "insights").onClick(() => this.switchLayout("insights")));
+    }
     menu.addItem((i) => i.setTitle(tr().exportPng).setIcon("image-down").onClick(() => void this.exportPng()));
     menu.addItem((i) => i.setTitle(tr().reloadAria).setIcon("refresh-cw").onClick(() => void this.refresh()));
     super.onPaneMenu(menu, source);

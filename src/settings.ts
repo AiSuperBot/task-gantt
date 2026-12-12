@@ -620,12 +620,14 @@ export class GanttSettingTab extends PluginSettingTab {
     setting.addText((t) => t.setValue((app.loadLocalStorage(ME_KEY) as string | null) ?? "").onChange((v) => app.saveLocalStorage(ME_KEY, v.trim() || null)));
   }
 
-  // team lead tools on this computer (local storage too): the switch redraws open boards, since it adds a layout and a cue
+  // team lead tools on this computer (local storage too): the switch redraws open boards (a button, a layout and a cue) and this page, whose
+  // reports folder, Confluence macro and plan assistant rows show only while it is on
   private ctlLead(setting: Setting): void {
     const app = this.plugin.app;
     setting.addToggle((t) => t.setValue(isLead(app)).onChange((on) => {
       app.saveLocalStorage(LEAD_KEY, on || null);
       this.plugin.redrawBoards();
+      this.redraw();
     }));
   }
   private ctlLocalText(setting: Setting, key: string, placeholder: string, invalid?: (v: string) => string): void {
@@ -1220,8 +1222,8 @@ export class GanttSettingTab extends PluginSettingTab {
         heading: tr().setLeadHeading,
         items: [
           { name: tr().setLeadName, desc: tr().setLeadDesc, render: (x) => this.ctlLead(x) },
-          { name: tr().setReportFolderName, desc: tr().setReportFolderDesc, render: (x) => this.ctlLocalText(x, REPORT_FOLDER_KEY, "Rooms/Manager/Reports", (v) => (/^\/|(^|\/)\.\.?(\/|$)|[\\:*?"<>|]/.test(v) ? "Use a folder path inside the vault, like Rooms/Manager/Reports." : "")) },
-          { name: tr().setConfluenceName, desc: tr().setConfluenceDesc, render: (x) => this.ctlLocalText(x, CONFLUENCE_KEY, "rtl", (v) => (validMacro(v) ? "" : "A macro name is letters, digits, - and _ (like rtl).")) },
+          { name: tr().setReportFolderName, desc: tr().setReportFolderDesc, visible: () => isLead(this.plugin.app), render: (x) => this.ctlLocalText(x, REPORT_FOLDER_KEY, "Rooms/Manager/Reports", (v) => (/^\/|(^|\/)\.\.?(\/|$)|[\\:*?"<>|]/.test(v) ? "Use a folder path inside the vault, like Rooms/Manager/Reports." : "")) },
+          { name: tr().setConfluenceName, desc: tr().setConfluenceDesc, visible: () => isLead(this.plugin.app), render: (x) => this.ctlLocalText(x, CONFLUENCE_KEY, "rtl", (v) => (validMacro(v) ? "" : "A macro name is letters, digits, - and _ (like rtl).")) },
         ],
       },
       // automatic status by date (right after the general settings, easy to find)
@@ -1325,10 +1327,11 @@ export class GanttSettingTab extends PluginSettingTab {
         addItem: { name: tr().setAddTagColor, action: () => this.pickTagToColor() },
       },
       // notifications
-      // the plan assistant: a chat server on the team's network
+      // the plan assistant: a chat server on the team's network (a team lead tool, so shown only where they are on)
       {
         type: "group",
         heading: tr().setAiHeading,
+        visible: () => isLead(this.plugin.app),
         items: [
           { name: tr().setAiHeading, desc: tr().setAiDesc },
           { name: tr().setAiUrlName, desc: tr().setAiUrlDesc, render: (x) => this.ctlAi(x, "url", "http://ai-server:11434/v1") },

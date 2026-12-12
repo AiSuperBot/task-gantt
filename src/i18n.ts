@@ -1127,7 +1127,7 @@ const STRINGS: Strings = {
   detailMissing: "Not written yet",
   setLeadHeading: "Team lead tools on this computer",
   setLeadName: "Team lead tools",
-  setLeadDesc: "Adds Insights next to People, a cue on people who have been quiet for a work week, and saving status reports to a folder. Kept on this computer only, so the team's computers never show them.",
+  setLeadDesc: "The status report (with a Report button), Insights, the work plan and plan vs actual decks, the plan assistant and the quiet mark. Off, none of them shows. Kept on this computer only, so settings copied to the team never turn them on.",
   setReportFolderName: "Reports folder",
   setReportFolderDesc: "Where Save puts each status report, as a dated note. Use a folder only you and your manager share, such as a Vault Rooms room of the two of you.",
   setConfluenceName: "Confluence macro",
