@@ -1,5 +1,6 @@
 import type { Task, StatusDef, StatusGroup } from "./types";
-import { anchorEnd, anchorStart, statusGroupOf } from "./model";
+import { anchorEnd, anchorStart, sprintTag, statusGroupOf } from "./model";
+import { isSprint } from "./lanes";
 import { dayIndex, dayToStr } from "./timeline";
 import { buildWorkPlan, type PlanPeriod } from "./workplan";
 import type { GanttSettings } from "./settings";
@@ -9,6 +10,7 @@ import { linkLabel } from "./links";
 export interface PlanTask {
   path: string; name: string; project: string; assignees: string[];
   status: string; statusGroup: StatusGroup; start?: string; end?: string; milestone: boolean; tags: string[];
+  sprint?: boolean; // a sprint note, as the board read it (older saved plans: from the tags)
 }
 export interface Snapshot {
   kind: "task-gantt/plan-snapshot"; version: 1; board: string; folder: string; period: PlanPeriod;
@@ -19,7 +21,7 @@ export function planTask(task: Task, statuses: StatusDef[]): PlanTask {
     path: task.path, name: task.name, project: task.groups[0] ?? "", assignees: [...task.assignees],
     status: statuses.find(s => s.id === task.status)?.label ?? task.status ?? "",
     statusGroup: statusGroupOf(statuses, task.status) ?? "active",
-    start: anchorStart(task), end: anchorEnd(task), milestone: !!task.milestone, tags: [...task.tags],
+    start: anchorStart(task), end: anchorEnd(task), milestone: !!task.milestone, tags: [...task.tags], sprint: isSprint(task) || undefined,
   };
 }
 export function withTaskLines<T>(header: object, tasks: T[]): string {
@@ -76,15 +78,17 @@ interface Summary extends Record<Outcome,number> { person:string; planned:number
 export interface ActualReport {
   rows:ActualRow[]; summary:Summary[]; total:Summary; snapshot:Snapshot|null; snapshotPath?:string; period:PlanPeriod; board:string; flags:string[];
 }
-const ignored = (tags:string[]) => tags.some(t => /^(?:routine|שוטף|unavailable|אי-זמינות|sprint|ספרינט)(?:\/|$)/iu.test(t));
+// routine and unavailable work isn't planned work, nor is a sprint note (by what the board read: a step tagged #sprint/12 leaves a Kanban task a task)
+const ignored = (tags:string[]) => tags.some(t => /^(?:routine|שוטף|unavailable|אי-זמינות)(?:\/|$)/iu.test(t));
+const sprintPlan = (t:PlanTask) => (t.sprint ?? t.tags.some(sprintTag)) === true;
 const inPeriod = (task:PlanTask, p:PlanPeriod) => !!(task.start || task.end) && (task.start ?? task.end!) <= p.end && (task.end ?? task.start!) >= p.start;
 
 export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:PlanPeriod;today:number;settings:Settings;board?:string;snapshotPath?:string}): ActualReport {
   const period=snapshot?.period ?? opts.period, cal={off:opts.settings.nonWorkingDays};
-  const current=tasks.filter(t => !ignored(t.tags));
+  const current=tasks.filter(t => !ignored(t.tags) && !isSprint(t));
   const mapped=new Map(current.map(t => [t,planTask(t,opts.settings.statuses)]));
   const visible=current.filter(t=> inPeriod(mapped.get(t)!,period) && mapped.get(t)!.statusGroup!=="cancelled");
-  const plans=snapshot ? snapshot.tasks.filter(t=>!ignored(t.tags)) : visible.map(t=>mapped.get(t)!);
+  const plans=snapshot ? snapshot.tasks.filter(t=>!ignored(t.tags) && !sprintPlan(t)) : visible.map(t=>mapped.get(t)!);
   const back=new Map(current.map(t=>[mapped.get(t)!,t] as const));
   const matches=new Map([...pairUp(plans,[...back.keys()])].map(([p,q])=>[p,back.get(q)!] as const));
   const used=new Set(matches.values());
@@ -139,7 +143,7 @@ export const baselineCaption=(r:ActualReport)=>r.snapshot ? "תוכנית מיו
 // how many times a task's due date was pushed out, as the deck says it
 const extendedHe=(n?:number)=>!n ? "" : n===1 ? "הוארך פעם אחת" : n===2 ? "הוארך פעמיים" : `הוארך ${n} פעמים`;
 export function reportTables(r:ActualReport){
-  const keys: (keyof Summary)[]=["person","planned","onTime","late","carried","dropped",...(r.total.open?["open" as const]:[]),...(r.snapshot?["added" as const]:[]),"percent"];
+  const keys: (keyof Summary)[]=["person","planned","onTime","late","carried","dropped",...(r.total.open?["open" as const]:[]),...(r.total.pastDue?["pastDue" as const]:[]),...(r.snapshot?["added" as const]:[]),"percent"]; // open work past its date has its column, so the % can be read off the table
   const labels:Record<keyof Summary,string>={person:"אחראי",planned:"תוכנן",...outcomes,pastDue:"עבר מועדו",percent:"אחוז בזמן"};
   const summary=[keys.map(k=>labels[k]),...[...r.summary,r.total].map(s=>keys.map(k=>k==="percent" ? s.percent===null?"—":s.percent+"%" : String(s[k])))];
   const exceptions=r.rows.filter(x=>x.outcome==="late"||x.outcome==="carried"||x.outcome==="dropped"||x.outcome==="added"||(x.outcome==="open" && !!x.slip));

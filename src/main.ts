@@ -36,7 +36,7 @@ export default class GanttPlugin extends Plugin {
     // never a read-only room's
     const rooms = () => (this.app as unknown as { plugins?: { plugins?: Record<string, { canWrite?: (path: string) => boolean | null }> } }).plugins?.plugins?.["vault-rooms"];
     const mine = (path: string) => {
-      const root = (this.settings.rootFolder ?? "").replace(/\/+$/, "");
+      const root = folderPath(this.settings.rootFolder ?? "");
       return !root || path.startsWith(root + "/") || this.app.metadataCache.getCache(path)?.frontmatter?.[this.settings.keys.status] != null;
     };
     const kanban = settleKanbanSaves(this.app, () => this.settings, (path) => mine(path) && rooms()?.canWrite?.(path) !== false);

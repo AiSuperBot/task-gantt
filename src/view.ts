@@ -5,6 +5,7 @@ import { Task, TaskKind, Row, ZoomMode, DepType, GanttViewState, Layout, VIEW_TY
 import {
   collectTasks,
   collectFolders,
+  laneStatus,
   movePaths,
   buildRows,
   createTask,
@@ -531,7 +532,7 @@ export class GanttView extends ItemView {
     this.gridHost = pane.createDiv({ cls: "ogantt-host" });
     this.detailEl = body.createDiv({ cls: "ogantt-detail", attr: { tabindex: "-1" } }); // takes focus when Esc leaves a field
     // (and when Enter has saved a text field: Esc then leaves the saved words, not the ones before. Time and number fields fire change at
-    // every digit and save only when left, so theirs stays the value they were entered with)
+    // every digit, so theirs follows only what they actually save: see onCommit in buildDates)
     for (const type of ["focusin", "change"]) this.detailEl.addEventListener(type, (e) => {
       const el = e.target as HTMLElement;
       if (el.instanceOf(HTMLInputElement) && (type === "focusin" || el.type === "text")) this.fieldStart.set(el, el.value);
@@ -693,7 +694,12 @@ export class GanttView extends ItemView {
     const t = this.tasks.find((x) => x.path === path);
     if (!t) return this.closeDetail();
     // (once the field is left, the line above closes it)
-    if (this.panelSig !== this.sigOf(t, await readBody(this.app, path))) await this.openDetail(path);
+    if (this.panelSig !== this.sigOf(t, await readBody(this.app, path))) {
+      // keyboard focus stays on its control (a Tab out of a time field lands on the clock button, which the rebuild replaces)
+      const key = this.detailEl.contains(activeDocument.activeElement) ? (activeDocument.activeElement as HTMLElement).dataset.focus : undefined;
+      await this.openDetail(path);
+      if (key) this.detailEl.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`)?.focus();
+    }
   }
 
   // one automatic-status run (tasks = everything under the default folder; called one at a time from main.ts). Everything is one undoable action,
@@ -3329,15 +3335,17 @@ export class GanttView extends ItemView {
       new Notice(redo ? tr().nothingToRedo : tr().nothingToUndo);
       return;
     }
-    // a room that became read-only since: nothing is written there (Vault Rooms would put its version back and keep a copy of ours)
-    if (this.refuseReadOnly([...entry.files.keys(), ...entry.moves.flatMap((m) => [m.from, m.to]), ...(entry.statuses ?? []).map((s) => s.path)])) {
-      stack.push(entry);
+    // a room that became read-only since: nothing is written there (Vault Rooms would put its version back and keep a copy of ours), and the
+    // step leaves the history, so undo goes on with the ones before it
+    if ([...entry.files.keys(), ...entry.moves.flatMap((m) => [m.from, m.to]), ...(entry.statuses ?? []).map((s) => s.path)].some((p) => this.readOnly(p))) {
+      new Notice(tr().readOnlyStep(entry.label));
+      this.updateUndoButton();
       return;
     }
     this.historyRunning = true;
     this.historyBusy++;
     let conflict = false;
-    let blocked = false; // a note it renames is gone or its name is taken: the entry stays, and nothing can force it
+    let blocked = false; // a note it renames is gone or its name is taken: nothing can force it
     try {
       await this.busy(entry.files.size + (entry.statuses?.length ?? 0), async () => {
         if (entry.statuses || entry.disable) {
@@ -3350,7 +3358,6 @@ export class GanttView extends ItemView {
         const canMove = (moves: Move[]) => moves.every((m) => this.app.vault.getAbstractFileByPath(m.from) && !this.app.vault.getAbstractFileByPath(m.to));
         if (redo ? !canMove(entry.moves) : !(await this.replayMoves(entry.moves.map((m) => ({ from: m.to, to: m.from })).reverse()))) {
           blocked = true;
-          stack.push(entry);
           return;
         }
         const now = await this.snapshot(entry.files.keys());
@@ -3363,10 +3370,9 @@ export class GanttView extends ItemView {
         // undo re-creates only what was deleted, redo only what was created
         await this.restore(entry.files, redo ? entry.created : entry.deleted, now);
         if (redo && !(await this.replayMoves(entry.moves))) {
-          // a name was taken while writing: the contents go back as they were, and the entry stays
+          // a name was taken while writing: the contents go back as they were
           await this.restore(now, [...entry.files].filter(([p, c]) => c === null && now.get(p) != null).map(([p]) => p), entry.files);
           blocked = true;
-          stack.push(entry);
           return;
         }
         this.pushHistory(redo ? this.undoStack : this.redoStack, { ...entry, files: now, expect: entry.expect && entry.files });
@@ -3375,8 +3381,15 @@ export class GanttView extends ItemView {
       this.historyBusy--;
       this.historyRunning = false;
     }
-    if (blocked) new Notice(tr().renameBlocked(entry.label));
-    else if (conflict) {
+    if (blocked) {
+      // it can't be put back, and the steps left that touch the notes it renames would act on other notes now: they all leave the history,
+      // and undo goes on with the rest (kept, the entry would stop every later undo)
+      const paths = entry.moves.flatMap((m) => [m.from, m.to]);
+      const near = (q: string) => paths.some((p) => q === p || q.startsWith(p + "/") || p.startsWith(q + "/"));
+      const left = stack.filter((e) => ![...e.files.keys(), ...e.created, ...e.deleted, ...e.moves.flatMap((m) => [m.from, m.to]), ...(e.statuses ?? []).map((s) => s.path)].some(near));
+      stack.splice(0, stack.length, ...left);
+      new Notice(tr().renameBlocked(entry.label));
+    } else if (conflict) {
       this.undoToast = this.buttonNotice(tr().changedSince(entry.label), redo ? tr().redoAnyway : tr().undoAnyway, () => void this.replay(redo, true), 10000);
     } else new Notice(redo ? tr().redone(entry.label) : tr().undone(entry.label));
     await this.refresh();
@@ -5625,7 +5638,7 @@ export class GanttView extends ItemView {
           const all = ex.createEl("details", { cls: "ogantt-exec-all" });
           all.open = this.cardsOpen;
           all.ontoggle = () => (this.cardsOpen = all.open);
-          all.createEl("summary", { text: tr().allCards(count) });
+          all.createEl("summary", { text: tr().allCards(lanes.filter((l) => laneStatus(statuses, l.title)?.group !== "cancelled").reduce((n, l) => n + l.cards.length, 0)) }); // counted as "x of y done" is: a Cancelled lane's are no steps any more
           const list = all.createDiv({ attr: { dir } });
           for (const lane of lanes) {
             const head = list.createDiv({ cls: "ogantt-exec-lane" });
@@ -5777,12 +5790,20 @@ export class GanttView extends ItemView {
     const painters: (() => void)[] = [];
     const repaint = () => painters.forEach((p) => p());
     // each edit starts from the dates the note has now: another computer may have moved them since the panel was drawn (it isn't redrawn
-    // while one of its fields has focus), and both ends are written, so a stale one would undo the teammate's change
+    // while one of its fields has focus), and both ends are written, so a stale one would undo the teammate's change. Only a value that is
+    // neither what the panel last saw nor what it wrote itself is taken: the board reads its own writes back a moment late
+    type Dates = { start: string; end: string; startTime: string; endTime: string };
+    const mine = (): Dates => ({ start: state.start, end: state.end, startTime: times.start, endTime: times.end });
+    let seen = mine(), wrote = mine();
     const sync = () => {
       const live = this.tasks.find((x) => x.path === this.selectedPath);
       if (!live) return;
-      Object.assign(state, { start: live.start ?? "", end: live.end ?? "" });
-      Object.assign(times, { start: live.startTime ?? "", end: live.endTime ?? "" });
+      const now: Dates = { start: live.start ?? "", end: live.end ?? "", startTime: live.startTime ?? "", endTime: live.endTime ?? "" };
+      const cur = mine();
+      for (const k of Object.keys(now) as (keyof Dates)[]) if (now[k] !== seen[k] && now[k] !== wrote[k]) cur[k] = now[k];
+      Object.assign(state, { start: cur.start, end: cur.end });
+      Object.assign(times, { start: cur.startTime, end: cur.endTime });
+      seen = now;
     };
 
     // persist both ends (delete when empty; append the time of day when set)
@@ -5796,6 +5817,7 @@ export class GanttView extends ItemView {
       }
       repaint(); // reflect any clamping right away
       state.end = await this.reschedule(this.selectedPath, state, times, true);
+      wrote = mine();
       repaint(); // show a due date moved to keep the duration
     };
 
@@ -5869,7 +5891,11 @@ export class GanttView extends ItemView {
       };
       // manual entry, any minute: saved once on leaving the field or Enter (a time field fires change at every digit, 01:30 on the way to
       // 10:30, which would write each one and could clamp the time being typed)
-      onCommit(inp, () => apply(inp.value));
+      // (what Enter saved is what Esc then keeps)
+      onCommit(inp, () => {
+        this.fieldStart.set(inp, inp.value);
+        apply(inp.value);
+      });
       btn.addEventListener("click", () => this.openTimeDropdown(btn, times[which], apply));
     };
     makeTime("start");
@@ -5890,7 +5916,8 @@ export class GanttView extends ItemView {
       dinp.value = d != null ? String(d) : "";
       dinp.disabled = t.milestone;
     });
-    onCommit(dinp, () => { // once, not at every arrow step
+    onCommit(dinp, () => { // once, not at every arrow step (and what Enter saved is what Esc then keeps)
+      this.fieldStart.set(dinp, dinp.value);
       const n = parseDuration(dinp.value);
       if (n == null) {
         repaint(); // revert anything but a whole number ≥ 1

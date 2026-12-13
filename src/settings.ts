@@ -1,5 +1,5 @@
 import { validFactsPath } from "./fact-file";
-import { App, Notice, Platform, PluginSettingTab, Setting, TextComponent } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting, TextComponent, normalizePath } from "obsidian";
 // declarative-settings types (@since 1.13.0); type-only references call no runtime API,
 // so they don't trip no-unsupported-api while minAppVersion stays at 1.11.4.
 import type { SettingDefinitionItem, SettingDefinitionList, SettingGroupItem } from "obsidian";
@@ -88,8 +88,11 @@ export function confirmStatusDelete(app: App, s: GanttSettings, st: StatusDef, d
   }).open();
 }
 
-// a folder as typed ("Projects/", "/Projects", "/") as the vault names it ("Projects", "" for the vault itself)
-export const folderPath = (typed: string): string => typed.trim().replace(/^\/+|\/+$/g, "");
+// a folder as typed ("Projects/", "/Projects", "Team\Ops", "/") as the vault names it ("Projects", "Team/Ops", "" for the vault itself)
+export const folderPath = (typed: string): string => {
+  const p = normalizePath(typed.trim());
+  return p === "/" ? "" : p;
+};
 
 // statuses the last renames wrote, so the next rename finds them before the metadata cache catches up
 const written = new Map<string, string>();

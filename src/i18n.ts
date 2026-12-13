@@ -19,7 +19,8 @@ const STRINGS = {
   undoAnyway: "Undo anyway", // undo even though a note changed since
   redoAnyway: "Redo anyway",
   changedSince: (label: string) => `Left “${label}” as it is: a note has changed since, and going back would overwrite it.`, // not undone: a note changed since
-  renameBlocked: (label: string) => `Left “${label}” as it is: a note it renames is gone, or another note has its name now.`, // not undone: a note it renames is gone, or its old name is taken
+  renameBlocked: (label: string) => `“${label}” can't be put back: a note it renames is gone, or another note has its name now. It leaves the history, with the steps on those notes.`, // a note it renames is gone, or its old name is taken
+  readOnlyStep: (label: string) => `You can only read this room now, so “${label}” can't be put back. It leaves the history.`, // a step in a room that became read-only
   writeFailed: "Some changes couldn't be saved. Undo puts back the ones that were.", // some writes failed
   depLoop: "Dependencies can't form a loop: these tasks would end up waiting on each other.", // dependencies would form a loop
   depRemoved: (type: string) => `Dependency removed (${type})`, // the notice after removing a dependency

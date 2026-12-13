@@ -65,6 +65,12 @@ assert.equal(report.summary.find(r => r.person === "רון").planned, 1);
 assert.equal(Math.round(report.total.percent), 43, "three on time out of seven completed or carried, rounded");
 assert.equal(compare(null, [], options).total.percent, null, "the denominator is empty");
 {
+  // a Kanban task whose step is tagged #sprint/12 is a task (as the board read it), not the sprint note
+  const step = task("מתאם", { kind: "kanban", tags: ["sprint/12"], sprint: false });
+  assert.ok(compare(null, [step], options).rows.some(r => r.name === "מתאם"), "a task with a step tagged for the sprint is compared");
+  assert.ok(!compare(null, [task("ספרינט 12", { tags: ["sprint/12"], sprint: true })], options).rows.length, "the sprint note itself isn't");
+}
+{
   // open work past its date isn't done by it: it counts against the percentage, as Insights counts it
   const late = compareSets(base, current.map(t => (t.name === base[6].name ? { ...t, end: "2026-12-12" } : t)));
   assert.equal(late.total.percent, 38, "three on time out of eight due by today, the open one past its date included");
