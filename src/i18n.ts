@@ -19,6 +19,7 @@ interface Strings {
   undoAnyway: string; // undo even though a note changed since
   redoAnyway: string;
   changedSince: (label: string) => string; // not undone: a note changed since
+  renameBlocked: (label: string) => string; // not undone: a note it renames is gone, or its old name is taken
   writeFailed: string; // some writes failed
   depLoop: string; // dependencies would form a loop
   depRemoved: (type: string) => string; // the notice after removing a dependency
@@ -655,6 +656,7 @@ const STRINGS: Strings = {
   undoAnyway: "Undo anyway",
   redoAnyway: "Redo anyway",
   changedSince: (label) => `Left “${label}” as it is: a note has changed since, and going back would overwrite it.`,
+  renameBlocked: (label) => `Left “${label}” as it is: a note it renames is gone, or another note has its name now.`,
   writeFailed: "Some changes couldn't be saved. Undo puts back the ones that were.",
   depLoop: "Dependencies can't form a loop: these tasks would end up waiting on each other.",
   depRemoved: (type) => `Dependency removed (${type})`,
