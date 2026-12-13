@@ -32,9 +32,13 @@ export default class GanttPlugin extends Plugin {
     this.registerView(VIEW_TYPE_GANTT, (leaf) => new GanttView(leaf, this));
     this.registerView(VIEW_TYPE_AI, (leaf) => new AiView(leaf, this));
     // a tick or drag on a Kanban board finishes a step as one action (moved to Done, or back): only a task's board, under the default
-    // folder (where automatic status looks too; a reading list elsewhere keeps Kanban's own behaviour), and never a read-only room's
+    // folder (where automatic status looks too) or with a status of its own, so a reading list elsewhere keeps Kanban's own behaviour; and
+    // never a read-only room's
     const rooms = () => (this.app as unknown as { plugins?: { plugins?: Record<string, { canWrite?: (path: string) => boolean | null }> } }).plugins?.plugins?.["vault-rooms"];
-    const mine = (path: string) => { const root = (this.settings.rootFolder ?? "").replace(/\/+$/, ""); return !root || path.startsWith(root + "/"); };
+    const mine = (path: string) => {
+      const root = (this.settings.rootFolder ?? "").replace(/\/+$/, "");
+      return !root || path.startsWith(root + "/") || this.app.metadataCache.getCache(path)?.frontmatter?.[this.settings.keys.status] != null;
+    };
     const kanban = settleKanbanSaves(this.app, () => this.settings, (path) => mine(path) && rooms()?.canWrite?.(path) !== false);
     this.register(kanban.unwrap);
     // a board opened just now gets its Kanban state a moment after the event, so look again shortly after
