@@ -289,7 +289,7 @@ export function customColumn(f: CustomField): CellColumn {
         customValueText(v),
         repaint,
         async (raw) => {
-          const next = parseCustomInput(raw, f.type, Array.isArray(v));
+          const next = parseCustomInput(raw, f.type, Array.isArray(v) ? v : undefined);
           if (next === null) {
             repaint(); // a non-number isn't written
             return;

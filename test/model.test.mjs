@@ -322,11 +322,12 @@ check("statusGroupOf: an unknown id is undefined", statusGroupOf(statusDefs, "gh
   check("cf read: a non-date is undefined", readCustomValue("someday", "date", "system") === undefined);
 
   check("cf text: a list is comma-separated", customValueText(["a", "b"]) === "a, b" && customValueText(undefined) === "");
-  check("cf input: empty deletes", parseCustomInput("  ", "text", false) === undefined);
-  check("cf input: number", parseCustomInput(" 7 ", "number", false) === 7);
-  check("cf input: a number that doesn't parse isn't written (null)", parseCustomInput("x", "number", false) === null);
-  check("cf input: text that was a list goes back to a list", JSON.stringify(parseCustomInput("a, b ,", "text", true)) === JSON.stringify(["a", "b"]));
-  check("cf input: text that was a single value stays as is", parseCustomInput("a, b", "text", false) === "a, b");
+  check("cf input: empty deletes", parseCustomInput("  ", "text") === undefined);
+  check("cf input: number", parseCustomInput(" 7 ", "number") === 7);
+  check("cf input: a number that doesn't parse isn't written (null)", parseCustomInput("x", "number") === null);
+  check("cf input: text that was a list goes back to a list", JSON.stringify(parseCustomInput("a, b ,", "text", ["a"])) === JSON.stringify(["a", "b"]));
+  check("cf input: an item that held a comma stays whole, a new one is added", JSON.stringify(parseCustomInput("Acme, Inc., Globex, Initech", "text", ["Acme, Inc.", "Globex"])) === JSON.stringify(["Acme, Inc.", "Globex", "Initech"]));
+  check("cf input: text that was a single value stays as is", parseCustomInput("a, b", "text") === "a, b");
 }
 
 // splitting body and frontmatter (CRLF, an empty ---/---, none at all)

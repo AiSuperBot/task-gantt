@@ -78,17 +78,26 @@ export function customValueText(v: CustomValue | undefined): string {
   return Array.isArray(v) ? v.join(", ") : String(v);
 }
 
-// turn an input string into the value to write: blank deletes (undefined); a text field that held a list is split
-// back into a list on commas; a number field given a non-number yields null (= don't write)
-export function parseCustomInput(input: string, type: CustomFieldType, wasList: boolean): CustomValue | undefined | null {
+// turn an input string into the value to write: blank deletes (undefined); a text field that held a list (`was`) is split back into a list
+// on commas, an item it held that has a comma of its own ("Acme, Inc.") staying whole; a number field given a non-number yields null
+// (= don't write)
+export function parseCustomInput(input: string, type: CustomFieldType, was?: string[]): CustomValue | undefined | null {
   const v = input.trim();
   if (v === "") return undefined;
   if (type === "number") {
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   }
-  if (type === "text" && wasList) {
-    const list = v.split(",").map((x) => x.trim()).filter((x) => x !== "");
+  if (type === "text" && was) {
+    const parts = v.split(",").map((x) => x.trim());
+    const list: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const whole = was.find((item) => item.includes(",") && parts.slice(i, i + item.split(",").length).join(", ") === item.split(",").map((x) => x.trim()).join(", "));
+      if (whole) {
+        list.push(whole);
+        i += whole.split(",").length - 1;
+      } else if (parts[i]) list.push(parts[i]);
+    }
     return list.length ? list : undefined;
   }
   return v;
