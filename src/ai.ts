@@ -63,6 +63,21 @@ export type ToolCall = { id?: string; type?: string; function: { name: string; a
 export type Reply = { content: string | null; tool_calls?: ToolCall[] };
 export type ChatMsg = { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
 
+// the earlier questions' lookups go before the next question is sent: their results (a board's tasks, say) would go with every question
+// and soon fill a small server's context. Each question and its answer stay, and a proposal as what was proposed: the same message object,
+// so Apply or Discard pressed later still adds its outcome to it
+export function compactChat<M extends ChatMsg>(chat: M[], proposal: (m: M) => boolean): M[] {
+  return chat.flatMap((m) => {
+    if (m.role === "tool") {
+      if (!proposal(m)) return [];
+      m.role = "assistant";
+      delete m.tool_call_id;
+      return [m];
+    }
+    return m.role === "assistant" && m.tool_calls?.length ? [] : [m];
+  });
+}
+
 // the same request for the Responses API (/responses): the system prompt as instructions, the conversation as input items (the
 // model's tool calls as function_call, their answers as function_call_output), the tools flattened; stateless (store: false), so each
 // request carries the whole conversation, as with chat

@@ -3,7 +3,7 @@
 import { App, Component, ItemView, MarkdownRenderer, Platform, setIcon, WorkspaceLeaf } from "obsidian";
 import type GanttPlugin from "./main";
 import type { GanttView } from "./view";
-import { cosine, Edit, Fields, isHebrew, readEmbeddings, readReply, requestNote, runTool, safeLink, safeMarkdown, systemPrompt, ToolCall } from "./ai";
+import { compactChat, cosine, Edit, Fields, isHebrew, readEmbeddings, readReply, requestNote, runTool, safeLink, safeMarkdown, systemPrompt, ToolCall } from "./ai";
 import { aiCall, chatRequest } from "./ai-client";
 import { t as tr } from "./i18n";
 import { formatDate } from "./timeline";
@@ -22,6 +22,8 @@ type Msg = { role: "system" | "user" | "assistant" | "tool"; content: string | n
 
 export class AiView extends ItemView {
   private chat: Msg[] = []; // the conversation sent with each question (the system prompt is added fresh every time)
+  private replies: Component | null = null; // owns this chat's rendered answers: New chat unloads them (the view would keep them all)
+  private proposals = new WeakSet<Msg>(); // the lookup answers that carry a proposal card
   private busy = false;
   private log!: HTMLElement;
   private input!: HTMLTextAreaElement;
@@ -50,6 +52,8 @@ export class AiView extends ItemView {
     setIcon(fresh, "square-pen");
     fresh.onclick = () => {
       this.chat = [];
+      if (this.replies) this.removeChild(this.replies);
+      this.replies = null;
       this.drawEmpty();
     };
     this.log = root.createDiv({ cls: "ogantt-ai-log", attr: { "aria-live": "polite" } });
@@ -110,6 +114,7 @@ export class AiView extends ItemView {
     if (!board || !url || !model) return this.note(board ? tr().aiSetup : tr().aiNoBoard);
     // what the plugin read in the request goes with it, and stays in the conversation (the next request then starts the same way)
     const note = requestNote(text, board.aiBoard());
+    this.compact();
     const mark = this.chat.length; // a turn that fails is taken back, so the next question isn't sent along with it
     this.chat.push({ role: "user", content: note ? `${text}\n\n${note}` : text });
     this.setBusy(true);
@@ -136,6 +141,7 @@ export class AiView extends ItemView {
           const answer: Msg = { role: "tool", tool_call_id: call.id, content: out.content };
           this.chat.push(answer);
           if (out.proposal) {
+            this.proposals.add(answer);
             proposed = true;
             this.proposal(out.proposal, answer, board);
             this.log.append(wait); // still working: the indicator stays last, below the card
@@ -150,6 +156,10 @@ export class AiView extends ItemView {
       wait.remove();
       this.setBusy(false);
     }
+  }
+
+  private compact(): void {
+    this.chat = compactChat(this.chat, (m) => this.proposals.has(m));
   }
 
   private setBusy(on: boolean): void {
@@ -190,7 +200,7 @@ export class AiView extends ItemView {
   private async bubble(who: "user" | "assistant", text: string): Promise<void> {
     const el = this.log.createDiv({ cls: `ogantt-ai-msg is-${who}`, attr: { dir: "auto" } });
     if (who === "user") el.setText(text);
-    else await renderReply(this.app, text, el, this);
+    else await renderReply(this.app, text, el, (this.replies ??= this.addChild(new Component())));
     this.log.scrollTop = this.log.scrollHeight;
   }
 

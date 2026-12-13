@@ -292,6 +292,7 @@ export class GanttView extends ItemView {
   private filterTimer: number | null = null; // waits for typing in the name filter to pause
   private detailSeq = 0; // detail panel build generation (stale async builds stop)
   private bodyOwner: Component | null = null; // owns the rendered body (embeds, Dataview, …)
+  private draftOwner: Component | null = null; // owns Insights' rendered causes draft
   // the board's scroll position (remembered while visible: a hidden tab reads 0 for every scroll value), and where to return once a hidden redraw becomes visible
   private scrollMemo: { top: number; day: number } | null = null;
   private pendingScroll: { top: number; day: number } | null = null;
@@ -1786,7 +1787,10 @@ export class GanttView extends ItemView {
     const ask = () => void this.askCauses(key, ins, choice.period.label);
     if (got?.state === "done") {
       card.createDiv({ cls: "ogantt-ins-draft-note", text: tr().insDraft });
-      void renderReply(this.app, got.text, card.createDiv({ cls: "ogantt-ins-draft markdown-rendered", attr: { dir: "auto" } }), this);
+      // owned by a child replaced at each redraw (owned by the view, every redraw's copy would stay until the tab closes)
+      if (this.draftOwner) this.removeChild(this.draftOwner);
+      this.draftOwner = this.addChild(new Component());
+      void renderReply(this.app, got.text, card.createDiv({ cls: "ogantt-ins-draft markdown-rendered", attr: { dir: "auto" } }), this.draftOwner);
       const acts = card.createDiv({ cls: "ogantt-ins-actions" });
       acts.createEl("button", { text: tr().insCopy }).onclick = () => void card.win.navigator.clipboard.writeText(got.text.replace(/<think>[\s\S]*?<\/think>/g, "").trim()).then(() => new Notice(tr().insCopied));
       acts.createEl("button", { text: tr().insFindAgain }).onclick = ask;
