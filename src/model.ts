@@ -756,10 +756,11 @@ function noteAt(app: App, path: string): TFile {
 const finite = (n: number): number | undefined => (Number.isFinite(n) ? n : undefined);
 
 // drop only the links to `target` from a link list (interrupts and the like); links that don't resolve (a note not synced yet) stay
-export async function removeLinkTo(app: App, path: string, key: string, target: string): Promise<void> {
+// (`bare` takes off what wraps a link: a dependency's "SS:" kind)
+export async function removeLinkTo(app: App, path: string, key: string, target: string, bare = (raw: string) => raw): Promise<void> {
   await app.fileManager.processFrontMatter(noteAt(app, path), (fm: Record<string, unknown>) => {
     if (fm[key] == null) return;
-    const rest = fmList(fm[key]).filter((raw) => resolveLink(app, raw, path)?.path !== target);
+    const rest = fmList(fm[key]).filter((raw) => resolveLink(app, bare(raw), path)?.path !== target);
     if (rest.length) fm[key] = rest;
     else delete fm[key];
   });
@@ -1121,22 +1122,6 @@ export async function addDependency(
 }
 
 // remove a dependency
-export async function removeDependency(
-  app: App,
-  settings: GanttSettings,
-  successorPath: string,
-  predPath: string
-): Promise<void> {
-  const succ = app.vault.getAbstractFileByPath(successorPath);
-  if (!(succ instanceof TFile)) return;
-  const k = settings.keys;
-  await app.fileManager.processFrontMatter(succ, (fm: Record<string, unknown>) => {
-    if (fm[k.after] == null) return;
-    const list = fmList(fm[k.after]);
-    const filtered = list.filter(
-      (raw) => resolveLink(app, stripDepType(raw), successorPath)?.path !== predPath
-    );
-    if (filtered.length) fm[k.after] = filtered;
-    else delete fm[k.after];
-  });
+export function removeDependency(app: App, settings: GanttSettings, successorPath: string, predPath: string): Promise<void> {
+  return removeLinkTo(app, successorPath, settings.keys.after, predPath, stripDepType);
 }

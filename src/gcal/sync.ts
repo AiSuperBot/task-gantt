@@ -2,7 +2,7 @@
 
 import { Notice, Platform, TFile, TFolder } from "obsidian";
 import type GanttPlugin from "../main";
-import { collectTasks, combineDateTime, parseStored, readBody, recordExtension } from "../model";
+import { collectTasks, combineDateTime, parseStored, readBody, recordExtension, writeField } from "../model";
 import { Task } from "../types";
 import { t as tr } from "../i18n";
 import { GcalApiError, GEvent, deleteEvent, insertEvent, listEvents, patchEvent } from "./api";
@@ -52,15 +52,9 @@ async function excerptOf(plugin: GanttPlugin, path: string): Promise<string> {
   return (await readBody(plugin.app, path)).slice(0, EXCERPT_LEN);
 }
 
-// write or clear the gcalId frontmatter key
+// write or clear the gcalId frontmatter key (a note gone meanwhile is left alone)
 async function writeGcalId(plugin: GanttPlugin, path: string, id: string | undefined): Promise<void> {
-  const file = plugin.app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof TFile)) return;
-  const k = plugin.settings.keys;
-  await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-    if (id) fm[k.gcalId] = id;
-    else delete fm[k.gcalId];
-  });
+  if (plugin.app.vault.getAbstractFileByPath(path) instanceof TFile) await writeField(plugin.app, path, plugin.settings.keys.gcalId, id);
 }
 
 // handle a task whose event was deleted on the GCal side (default: just unlink; never delete the file)
