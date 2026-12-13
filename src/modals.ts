@@ -13,35 +13,13 @@ export interface ConfirmOpts {
   cancelText: string;
   onConfirm: () => void;
 }
-export class ConfirmModal extends Modal {
-  constructor(app: App, private opts: ConfirmOpts) {
-    super(app);
-  }
-  onOpen(): void {
-    this.titleEl.setText(this.opts.title);
-    this.contentEl.createEl("p", { text: this.opts.body });
-    if (this.opts.sub) this.contentEl.createEl("p", { cls: "ogantt-confirm-sub", text: this.opts.sub });
-    const btns = this.contentEl.createDiv({ cls: "ogantt-confirm-btns" });
-    const cancel = btns.createEl("button", { text: this.opts.cancelText });
-    cancel.onclick = () => this.close();
-    const ok = btns.createEl("button", { cls: "mod-warning", text: this.opts.confirmText });
-    ok.onclick = () => {
-      this.close();
-      this.opts.onConfirm();
-    };
-    window.setTimeout(() => ok.focus(), 0); // Enter confirms
-  }
-  onClose(): void {
-    this.contentEl.empty();
-  }
-}
-
-// a dialog that asks for one of several buttons; closing without choosing (Esc, ×, outside click) calls onDismiss
+// a dialog that asks for one of several buttons; closing without choosing (Esc, ×, outside click) calls onDismiss. The main choice (cta),
+// or a destructive one (warning, in red), has the focus, so Enter picks it
 export interface ChoiceOpts {
   title: string;
   body: string;
   sub?: string;
-  choices: { text: string; cta?: boolean; onPick: () => void }[];
+  choices: { text: string; cta?: boolean; warning?: boolean; onPick: () => void }[];
   onDismiss: () => void;
 }
 export class ChoiceModal extends Modal {
@@ -55,18 +33,25 @@ export class ChoiceModal extends Modal {
     if (this.opts.sub) this.contentEl.createEl("p", { cls: "ogantt-confirm-sub", text: this.opts.sub });
     const btns = this.contentEl.createDiv({ cls: "ogantt-confirm-btns" });
     for (const c of this.opts.choices) {
-      const b = btns.createEl("button", { cls: c.cta ? "mod-cta" : "", text: c.text });
+      const b = btns.createEl("button", { cls: c.cta ? "mod-cta" : c.warning ? "mod-warning" : "", text: c.text });
       b.onclick = () => {
         this.picked = true;
         this.close();
         c.onPick();
       };
-      if (c.cta) window.setTimeout(() => b.focus(), 0); // Enter picks the main choice
+      if (c.cta || c.warning) window.setTimeout(() => b.focus(), 0); // Enter picks it
     }
   }
   onClose(): void {
     this.contentEl.empty();
     if (!this.picked) this.opts.onDismiss();
+  }
+}
+
+// confirm dialog for destructive actions: Cancel, and the action in red with the focus (Enter confirms)
+export class ConfirmModal extends ChoiceModal {
+  constructor(app: App, o: ConfirmOpts) {
+    super(app, { ...o, onDismiss: () => {}, choices: [{ text: o.cancelText, onPick: () => {} }, { text: o.confirmText, warning: true, onPick: o.onConfirm }] });
   }
 }
 

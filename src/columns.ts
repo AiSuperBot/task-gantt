@@ -52,6 +52,38 @@ export type ColumnDef = NameColumn | CellColumn;
 const NO_DATE = "9999-99-99"; // undated tasks sort last
 
 // ----- built-in columns -----
+// the start and due columns: the same but for their field (under Start a milestone shows its diamond, having no start to edit)
+function dateColumn(id: "start" | "end", label: () => string, anchor: (t: Task) => string | undefined): ColumnDef {
+  return {
+    kind: "cell",
+    id,
+    label,
+    width: 96, // fits a glance date ("Wed 25 Nov")
+    optional: true,
+    sortKey: (t) => anchor(t) ?? NO_DATE,
+    paint: (ctx, td, row) => {
+      td.empty();
+      const t = row.task!;
+      const fmt = ctx.settings.dateFormat;
+      // a rolled-up parent shows the aggregated span (read-only)
+      if (ctx.rollup && row.span) {
+        td.setText(formatDate(row.span[id], fmt));
+        return false;
+      }
+      if (id === "start" && t.milestone) {
+        td.setText("◆");
+        td.addClass("ogantt-td-ms");
+        return false;
+      }
+      // append the time of day when set; wrap in a span (a bare text node can't ellipsis inside a flex cell)
+      const time = id === "start" ? t.startTime : t.endTime;
+      td.createSpan({ cls: "ogantt-td-text", text: formatDate(t[id], fmt) + (time ? ` ${time}` : "") });
+    },
+    edit: (ctx, cell, row) => openCellDatePicker(ctx, cell, row.task!, id),
+    editAria: () => tr().pickDate,
+  };
+}
+
 export const BUILTIN_COLUMNS: ColumnDef[] = [
   {
     kind: "name",
@@ -61,56 +93,8 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     optional: false,
     sortKey: (t) => t.name.toLowerCase(),
   },
-  {
-    kind: "cell",
-    id: "start",
-    label: () => tr().colStart,
-    width: 96, // fits a glance date ("Wed 25 Nov")
-    optional: true,
-    sortKey: (t) => anchorStart(t) ?? NO_DATE,
-    paint: (ctx, td, row) => {
-      td.empty();
-      const t = row.task!;
-      const fmt = ctx.settings.dateFormat;
-      // a rolled-up parent shows the aggregated span (read-only)
-      const rolled = ctx.rollup && row.span ? row.span : null;
-      if (rolled) {
-        td.setText(formatDate(rolled.start, fmt));
-        return false;
-      }
-      if (t.milestone) {
-        // diamond marker; no start to edit
-        td.setText("◆");
-        td.addClass("ogantt-td-ms");
-        return false;
-      }
-      // append the time of day when set; wrap in a span (a bare text node can't ellipsis inside a flex cell)
-      td.createSpan({ cls: "ogantt-td-text", text: formatDate(t.start, fmt) + (t.startTime ? ` ${t.startTime}` : "") });
-    },
-    edit: (ctx, cell, row) => openCellDatePicker(ctx, cell, row.task!, "start"),
-    editAria: () => tr().pickDate,
-  },
-  {
-    kind: "cell",
-    id: "end",
-    label: () => tr().colDue,
-    width: 96,
-    optional: true,
-    sortKey: (t) => anchorEnd(t) ?? NO_DATE,
-    paint: (ctx, td, row) => {
-      td.empty();
-      const t = row.task!;
-      const fmt = ctx.settings.dateFormat;
-      const rolled = ctx.rollup && row.span ? row.span : null;
-      if (rolled) {
-        td.setText(formatDate(rolled.end, fmt));
-        return false;
-      }
-      td.createSpan({ cls: "ogantt-td-text", text: formatDate(t.end, fmt) + (t.endTime ? ` ${t.endTime}` : "") });
-    },
-    edit: (ctx, cell, row) => openCellDatePicker(ctx, cell, row.task!, "end"),
-    editAria: () => tr().pickDate,
-  },
+  dateColumn("start", () => tr().colStart, anchorStart),
+  dateColumn("end", () => tr().colDue, anchorEnd),
   {
     kind: "cell",
     id: "duration",

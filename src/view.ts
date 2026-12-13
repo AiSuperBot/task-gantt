@@ -119,6 +119,15 @@ const LABEL_GAP = 18;
 const WINDOW_PAD = 25;
 // operations touching more files than this show a "working" notice
 const BUSY_FILES = 10;
+// the category filters in the Add filter menu's order: their field, label and icon
+const CAT_FIELDS: [CategoryField, () => string, string][] = [
+  ["status", () => tr().fieldStatus, "filter"],
+  ["statusGroup", () => tr().fieldStatusGroup, "flag"],
+  ["assignee", () => tr().fieldAssignee, "user"],
+  ["attention", () => tr().fieldAttention, "alert-triangle"],
+  ["detail", () => tr().fieldDetail, "file-question"],
+  ["tag", () => tr().fieldTags, "tag"],
+];
 // how many days the board treats as "now": finished work due earlier, or open work starting later, is folded away (two weeks, Jira's Kanban default)
 const FOLD_DAYS = 14;
 // a work week without a sign of progress makes started work "quiet" (team lead tools)
@@ -2232,70 +2241,26 @@ export class GanttView extends ItemView {
     this.app.workspace.requestSaveLayout();
   }
 
-  // date operator label
-  private dateOpLabel(op: DateOp): string {
+  // a filter operator's words (dates, categories and names share "is" and the empty ones)
+  private opLabel(op: DateOp | CategoryOp | TextOp): string {
     const s = tr();
-    switch (op) {
-      case "is": return s.dfOpIs;
-      case "before": return s.dfOpBefore;
-      case "after": return s.dfOpAfter;
-      case "onOrBefore": return s.dfOpOnOrBefore;
-      case "onOrAfter": return s.dfOpOnOrAfter;
-      case "empty": return s.dfOpEmpty;
-      case "notEmpty": return s.dfOpNotEmpty;
-    }
-  }
-  // category operator label
-  private catOpLabel(op: CategoryOp): string {
-    const s = tr();
-    switch (op) {
-      case "is": return s.dfOpIs;
-      case "isNot": return s.dfOpIsNot;
-      case "empty": return s.dfOpEmpty;
-      case "notEmpty": return s.dfOpNotEmpty;
-    }
+    return {
+      is: s.dfOpIs, isNot: s.dfOpIsNot, empty: s.dfOpEmpty, notEmpty: s.dfOpNotEmpty,
+      before: s.dfOpBefore, after: s.dfOpAfter, onOrBefore: s.dfOpOnOrBefore, onOrAfter: s.dfOpOnOrAfter,
+      contains: s.textOpContains, notContains: s.textOpNotContains, startsWith: s.textOpStartsWith, endsWith: s.textOpEndsWith,
+    }[op];
   }
   // relative unit label
   private dateUnitLabel(u: DateUnit): string {
     return u === "day" ? tr().dfDay : u === "week" ? tr().dfWeek : tr().dfMonth;
   }
-  // text (name) operator label
-  private textOpLabel(op: TextOp): string {
-    const s = tr();
-    switch (op) {
-      case "is": return s.dfOpIs;
-      case "isNot": return s.dfOpIsNot;
-      case "contains": return s.textOpContains;
-      case "notContains": return s.textOpNotContains;
-      case "startsWith": return s.textOpStartsWith;
-      case "endsWith": return s.textOpEndsWith;
-    }
-  }
-  // a filter's field label
+  // a filter's field label, and its icon on the chip and in the menus
   private filterFieldLabel(f: Filter): string {
     if (f.kind === "date") return f.field === "start" ? tr().fieldStart : tr().fieldDue;
-    if (f.kind === "text") return tr().fieldName;
-    switch (f.field) {
-      case "status": return tr().fieldStatus;
-      case "statusGroup": return tr().fieldStatusGroup;
-      case "assignee": return tr().fieldAssignee;
-      case "tag": return tr().fieldTags;
-      case "attention": return tr().fieldAttention;
-      case "detail": return tr().fieldDetail;
-    }
+    return f.kind === "text" ? tr().fieldName : CAT_FIELDS.find(([k]) => k === f.field)![1]();
   }
-  // chip & menu icon
   private filterIcon(f: Filter): string {
-    if (f.kind === "date") return "calendar";
-    if (f.kind === "text") return "type";
-    switch (f.field) {
-      case "status": return "filter";
-      case "statusGroup": return "flag";
-      case "assignee": return "user";
-      case "tag": return "tag";
-      case "attention": return "alert-triangle";
-      case "detail": return "file-question";
-    }
+    return f.kind === "date" ? "calendar" : f.kind === "text" ? "type" : CAT_FIELDS.find(([k]) => k === f.field)![2];
   }
   // a category value's label ("" = unset; status maps id→label)
   private catValueLabel(field: CategoryField, value: string): string {
@@ -2304,6 +2269,7 @@ export class GanttView extends ItemView {
     if (field === "statusGroup") return statusGroupLabel(value as StatusGroup);
     if (field === "attention") return value === "blocked" ? tr().attBlocked : value === "overdue" ? tr().excOverdue : tr().excUrgent;
     if (field === "detail") return tr().detailMissing;
+    if (field === "assignee") return linkLabel(value); // a person by name, not as the link the notes hold
     return value;
   }
   // available category values, plus an "unset" ("") entry at the end
@@ -2328,7 +2294,7 @@ export class GanttView extends ItemView {
   private filterSummary(f: Filter): string {
     const field = this.filterFieldLabel(f);
     if (f.kind === "date") {
-      const op = this.dateOpLabel(f.op);
+      const op = this.opLabel(f.op);
       const v = f.value;
       let val = "";
       if (v) {
@@ -2342,11 +2308,11 @@ export class GanttView extends ItemView {
     }
     if (f.kind === "text") {
       const q = f.value.trim();
-      return q ? `${field}: ${this.textOpLabel(f.op)} "${q}"` : `${field}: ${this.textOpLabel(f.op)}`;
+      return q ? `${field}: ${this.opLabel(f.op)} "${q}"` : `${field}: ${this.opLabel(f.op)}`;
     }
-    if (f.op === "empty" || f.op === "notEmpty") return `${field}: ${this.catOpLabel(f.op)}`;
+    if (f.op === "empty" || f.op === "notEmpty") return `${field}: ${this.opLabel(f.op)}`;
     const shown = f.values.length ? f.values.map((v) => this.catValueLabel(f.field, v)).join(", ") : "…";
-    return f.op === "isNot" ? `${field}: ${this.catOpLabel("isNot")} ${shown}` : `${field}: ${shown}`;
+    return f.op === "isNot" ? `${field}: ${this.opLabel("isNot")} ${shown}` : `${field}: ${shown}`;
   }
 
   // the filter row: add button + chips + match toggle
@@ -2450,12 +2416,8 @@ export class GanttView extends ItemView {
         this.openLastFilterEditor();
       }));
     };
-    addCat("status", tr().fieldStatus, "filter");
-    addCat("statusGroup", tr().fieldStatusGroup, "flag");
-    addCat("assignee", tr().fieldAssignee, "user");
-    addCat("attention", tr().fieldAttention, "alert-triangle");
-    addCat("detail", tr().fieldDetail, "file-question");
-    if (this.tasks.some((t) => t.tags.length > 0)) addCat("tag", tr().fieldTags, "tag");
+    // (tags only when some task has one)
+    for (const [field, label, icon] of CAT_FIELDS) if (field !== "tag" || this.tasks.some((t) => t.tags.length > 0)) addCat(field, label(), icon);
     const addDate = (field: DateField, label: string) => {
       m.addItem((i) => i.setTitle(label).setIcon("calendar").onClick(() => {
         this.filters.push({ kind: "date", field, op: "onOrAfter", value: { kind: "preset", preset: "today" } });
@@ -2618,7 +2580,7 @@ export class GanttView extends ItemView {
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
     const opSel = opRow.createEl("select", { cls: "dropdown" });
     for (const op of ["is", "isNot", "empty", "notEmpty"] as CategoryOp[]) {
-      const o = opSel.createEl("option", { text: this.catOpLabel(op), value: op });
+      const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
     }
     opSel.onchange = () => { f.op = opSel.value as CategoryOp; commit(); rebuild(); };
@@ -2647,7 +2609,7 @@ export class GanttView extends ItemView {
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
     const opSel = opRow.createEl("select", { cls: "dropdown" });
     for (const op of ["is", "isNot", "contains", "notContains", "startsWith", "endsWith"] as TextOp[]) {
-      const o = opSel.createEl("option", { text: this.textOpLabel(op), value: op });
+      const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
     }
     opSel.onchange = () => { f.op = opSel.value as TextOp; commit(); };
@@ -2681,7 +2643,7 @@ export class GanttView extends ItemView {
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
     const opSel = opRow.createEl("select", { cls: "dropdown" });
     for (const op of ["is", "before", "after", "onOrBefore", "onOrAfter", "empty", "notEmpty"] as DateOp[]) {
-      const o = opSel.createEl("option", { text: this.dateOpLabel(op), value: op });
+      const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
     }
     opSel.onchange = () => {
