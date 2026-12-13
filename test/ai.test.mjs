@@ -137,7 +137,7 @@ const cb = chatBody("m", [{ role: "user", content: "hi" }], { temperature: 0.7, 
 check("chat body: extra fields can change the sampling, not the model, conversation or tools", cb.temperature === 0.7 && cb.max_tokens === 99 && cb.model === "m" && cb.messages.length === 1 && cb.tools.length === 3 && cb.stream === false);
 check("chat body: temperature 0.2 by default", chatBody("m", [], {}).temperature === 0.2);
 {
-  // the lookups of earlier questions go; questions, answers and a proposal (as the same message) stay
+  // the lookups of earlier questions go; questions, answers and a proposal (its call and result, still a tool's words) stay
   const proposal = { role: "tool", tool_call_id: "c2", content: "Proposed: Adapter +2 workdays" };
   const chat = [
     { role: "user", content: "what is late?" },
@@ -145,13 +145,15 @@ check("chat body: temperature 0.2 by default", chatBody("m", [], {}).temperature
     { role: "tool", tool_call_id: "c1", content: "...a long list of tasks..." },
     { role: "assistant", content: "Adapter is late." },
     { role: "user", content: "move it two days" },
-    { role: "assistant", content: null, tool_calls: [{ id: "c2", function: { name: "propose_changes", arguments: "{}" } }] },
+    { role: "assistant", content: null, tool_calls: [{ id: "c3", function: { name: "find_tasks", arguments: "{}" } }, { id: "c2", function: { name: "propose_changes", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c3", content: "...the task..." },
     proposal,
   ];
   const kept = compactChat(chat, (m) => m === proposal);
-  check("chat: earlier lookups go, questions, answers and the proposal stay", kept.map((m) => m.role + ":" + m.content).join(" | ") === "user:what is late? | assistant:Adapter is late. | user:move it two days | assistant:Proposed: Adapter +2 workdays");
+  const shape = (m) => m.role + ":" + (m.tool_calls ? m.tool_calls.map((c) => c.id).join("+") : m.tool_call_id ?? m.content);
+  check("chat: earlier lookups go, questions, answers and the proposal's call and result stay", kept.map(shape).join(" | ") === "user:what is late? | assistant:Adapter is late. | user:move it two days | assistant:c2 | tool:c2");
   proposal.content += " Applied.";
-  check("chat: an outcome added to the proposal later is in the kept message", kept[3].content.endsWith("Applied.") && !("tool_call_id" in kept[3]));
+  check("chat: an outcome added to the proposal later is in the kept result", kept[4] === proposal && kept[4].content.endsWith("Applied.") && chat[5].tool_calls.length === 2);
 }
 check("reply: OpenAI shape", readReply({ choices: [{ message: { content: "hi", tool_calls: [{ id: "1", type: "function", function: { name: "find_tasks", arguments: "{}" } }] } }] }).tool_calls[0].function.name === "find_tasks");
 check("reply: Ollama's own shape, and text in parts", readReply({ message: { content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] } }).content === "ab");

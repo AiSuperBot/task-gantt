@@ -64,17 +64,16 @@ export type Reply = { content: string | null; tool_calls?: ToolCall[] };
 export type ChatMsg = { role: string; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
 
 // the earlier questions' lookups go before the next question is sent: their results (a board's tasks, say) would go with every question
-// and soon fill a small server's context. Each question and its answer stay, and a proposal as what was proposed: the same message object,
-// so Apply or Discard pressed later still adds its outcome to it
+// and soon fill a small server's context. Each question and its answer stay, and a proposal as the call and its result (still a tool's
+// words, never the assistant's: they carry what the notes say). The result is the same message object, so Apply or Discard pressed later
+// still adds its outcome to it
 export function compactChat<M extends ChatMsg>(chat: M[], proposal: (m: M) => boolean): M[] {
-  return chat.flatMap((m) => {
-    if (m.role === "tool") {
-      if (!proposal(m)) return [];
-      m.role = "assistant";
-      delete m.tool_call_id;
-      return [m];
-    }
-    return m.role === "assistant" && m.tool_calls?.length ? [] : [m];
+  const kept = new Set(chat.filter((m) => m.role === "tool" && proposal(m)).map((m) => m.tool_call_id));
+  return chat.flatMap((m): M[] => {
+    if (m.role === "tool") return proposal(m) ? [m] : [];
+    if (m.role !== "assistant" || !m.tool_calls?.length) return [m];
+    const calls = m.tool_calls.filter((c) => kept.has(c.id));
+    return calls.length ? [{ ...m, tool_calls: calls }] : [];
   });
 }
 
