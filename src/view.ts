@@ -74,7 +74,7 @@ import {
 import { distinctColors, hashColor, inkOn, resolveTagColor } from "./colors";
 import { closePopovers, openPopover, paletteInto, pickColor, pickIcon } from "./popover";
 import { ConfirmModal, PickModal, ChoiceModal, ReportModal, Health, type ReportFormat, type ReportInput } from "./modals";
-import { diffShots, headlinePrompt, keepShots, lastShot, openAsks, readShots, reportMarkdown, reportWiki, type Ask, type Change, type Changes, type Line, type ReportDoc, type ReportShot } from "./report";
+import { diffShots, headlinePrompt, keepShots, lastShot, openAsks, plainHeadline, readShots, reportMarkdown, reportWiki, type Ask, type Change, type Changes, type Line, type ReportDoc, type ReportShot } from "./report";
 import { reportWords, type ReportWords } from "./report-words";
 import { causesPrompt, insights, type Insight, type Tally, type Unit } from "./insights";
 import { renderReply } from "./ai-view";
@@ -183,12 +183,20 @@ interface Handles {
 // a date's weekday in the UI language ("Fri")
 const weekdayOf = (iso: string): string => dateFormat({ weekday: "short" }).format(new Date(`${iso}T00:00:00Z`));
 
+// one formatter per language and options, kept: making one costs about 0.1 ms, and cards ask for a weekday each
+const formats = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  try {
-    return new Intl.DateTimeFormat(moment.locale(), { ...o, timeZone: "UTC" });
-  } catch {
-    return new Intl.DateTimeFormat(undefined, { ...o, timeZone: "UTC" });
+  const key = moment.locale() + JSON.stringify(o);
+  let f = formats.get(key);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat(moment.locale(), { ...o, timeZone: "UTC" });
+    } catch {
+      f = new Intl.DateTimeFormat(undefined, { ...o, timeZone: "UTC" });
+    }
+    formats.set(key, f);
   }
+  return f;
 }
 
 // shows the × that removes a dependency at (x, y) over its arrow (null hides it)
@@ -309,9 +317,9 @@ export class GanttView extends ItemView {
   private showKind: () => void = () => {}; // marks the New task button with the kind it makes
   private cardFocus: string | null = null; // the line of the card just ticked (focus goes back to it after the redraw)
   private cardsOpen = false; // whether the panel's card list is open (a tick's redraw keeps it open)
-  // each kanban's current or next card and lane, kept per file mtime so only changed boards are read again
+  // each kanban's current or next card and lane, kept per parse so only boards parsed anew are read again
   // (and the day this computer first saw its steps change: news on the task, as an update is on a plain note)
-  private cardSteps = new Map<string, { mtime: number; meta: CachedMetadata | null; started?: string; step: CardStep; stuck: string[]; done: CardDone[]; changed?: string; since?: string }>();
+  private cardSteps = new Map<string, { meta: CachedMetadata | null; started?: string; step: CardStep; stuck: string[]; done: CardDone[]; changed?: string; since?: string }>();
   // what the board reads from open notes' text when something needs it: still empty (Needs detail), the newest dated status line (quiet)
   private notes = new Map<string, { mtime: number; today: string; bare: boolean; update?: { day: string; text: string } }>();
   // Insights: the plans saved for this board (null until read), the plan or period picked, and the assistant's drafts by plan and period
@@ -588,10 +596,14 @@ export class GanttView extends ItemView {
   }
 
   // a signature of the data a render reads: tasks, folders, card steps, settings (minus the records that change by themselves), today and
-  // this device's name; equal means no rebuild is needed
+  // this device's name; equal means no rebuild is needed. Steps and notes go in task order: their maps fill in the order the reads finish
   private dataSig(): string {
     const look = { ...this.plugin.settings, gcal: 0, notify: 0 };
-    return JSON.stringify([this.tasks, this.allFolders, [...this.cardSteps].map(([p, s]) => [p, s.step, s.stuck, s.done, s.changed]), [...this.notes].map(([p, n]) => [p, n.bare, n.update]), look, this.today(), this.me(), isLead(this.app)]);
+    const read = this.tasks.map((t) => {
+      const s = this.cardSteps.get(t.path), n = this.notes.get(t.path);
+      return [s?.step, s?.stuck, s?.done, s?.changed, n?.bare, n?.update];
+    });
+    return JSON.stringify([this.tasks, this.allFolders, read, look, this.today(), this.me(), isLead(this.app)]);
   }
 
   // re-collect from disk, then render
@@ -1092,10 +1104,10 @@ export class GanttView extends ItemView {
   // started open work with no sign of progress for a work week (see quietSince): its last sign (none known: undefined) and the workdays since.
   // A sign is a change to a Kanban task's steps (added, edited, moved, ticked, removed; seen by this computer since it started keeping them, so
   // that day counts as one), a dated status line in a plain note, or the work starting. Work that waits as a whole says how long it has been
-  // blocked instead
+  // blocked instead. A canvas task gives no sign to read, so it is never called quiet
   private quietOf(t: Task): { last?: string; days: number } | undefined {
     const { statuses, autoStatus } = this.plugin.settings;
-    if (!isOpen(t, statuses) || !t.status || autoStatusTargets(statuses, autoStatus).notStarted.includes(t.status) || isSprint(t) || this.waitingFor(t) !== undefined) return undefined;
+    if (t.kind === "canvas" || !isOpen(t, statuses) || !t.status || autoStatusTargets(statuses, autoStatus).notStarted.includes(t.status) || isSprint(t) || this.waitingFor(t) !== undefined) return undefined;
     const steps = this.cardSteps.get(t.path);
     const signs = [this.notes.get(t.path)?.update?.day, steps?.changed, steps?.since, ...(steps?.done ?? []).map((c) => c.on), anchorStart(t)];
     return quietSince(signs, this.seen[t.path], this.today(), scheduleOptions(this.plugin.settings).cal, QUIET_WORKDAYS);
@@ -1778,7 +1790,7 @@ export class GanttView extends ItemView {
     try {
       const kinds = ["onTime", "late", "carried", "dropped", "open", "added", "overdue"] as const;
       const words = Object.fromEntries(kinds.map((k) => [k, tr().insOutcome(k).toLowerCase()])) as Record<(typeof kinds)[number], string>;
-      const reply = readReply(await aiCall(this.plugin, this.plugin.settings.ai.chatPath, chatRequest(this.plugin, causesPrompt(ins, period, words), { max_tokens: 900, tool_choice: "none" })));
+      const reply = readReply(await aiCall(this.plugin, this.plugin.settings.ai.chatPath, chatRequest(this.plugin, causesPrompt(ins, period, words), { max_tokens: 900, words: true })));
       const text = reply?.content?.trim() ?? "";
       this.causes.set(key, text ? { state: "done", text } : { state: "failed", text: tr().aiEmpty });
     } catch (e) {
@@ -1982,8 +1994,8 @@ export class GanttView extends ItemView {
       // a headline from the same facts, by the plan assistant's server; without one the button isn't there
       suggest: ai.url && ai.model ? async (input) => {
         const draft = this.statusReport({ ...input, headline: "" }, "markdown", carried);
-        const reply = readReply(await aiCall(this.plugin, ai.chatPath, chatRequest(this.plugin, headlinePrompt(draft, input.lang), { max_tokens: 300, tool_choice: "none" })));
-        const text = reply?.content?.trim() ?? "";
+        const reply = readReply(await aiCall(this.plugin, ai.chatPath, chatRequest(this.plugin, headlinePrompt(draft, input.lang), { max_tokens: 300, words: true })));
+        const text = plainHeadline(reply?.content ?? "");
         if (!text) throw new Error(tr().aiEmpty);
         return text;
       } : undefined,
@@ -3434,7 +3446,7 @@ export class GanttView extends ItemView {
     this.askWhy = null;
     const was = this.detailEl?.hasClass("is-open");
     this.detailEl?.removeClass("is-open");
-    if (was && !Platform.isPhone) {
+    if (was && !Platform.isPhone && this.layout === "timeline") {
       this.rerender(); // bring the hidden columns back
       if (path) this.holdBar(path, at, false);
     }
@@ -4517,9 +4529,11 @@ export class GanttView extends ItemView {
     return successorClosure(this.cascadeTasks(), root, this.plugin.settings.autoScheduleFS);
   }
 
-  // the tasks a cascade sees: a disabled task is never pushed (treated as having no dependencies, so the push doesn't pass through it)
+  // the tasks a cascade sees: a disabled, finished or cancelled task is never pushed (treated as having no dependencies, so the push doesn't
+  // pass through it): moving finished work would rewrite its plan as an extension, and Automatic status would reopen it
   private cascadeTasks(): Task[] {
-    return this.disabled.size ? this.tasks.map((t) => (this.disabled.has(t.path) ? { ...t, deps: [] } : t)) : this.tasks;
+    const { statuses } = this.plugin.settings;
+    return this.tasks.map((t) => (this.disabled.has(t.path) || !isOpen(t, statuses) ? { ...t, deps: [] } : t));
   }
 
   // the dependencies to draw, with the rows of both ends; each paint keeps those crossing the rows in view
@@ -4656,7 +4670,7 @@ export class GanttView extends ItemView {
   }
 
   // successors whose dependency is broken (the red outline while arrows are hidden), judged even when the predecessor isn't on screen
-  // read only kanbans that have cards and remember their current or next card and lane; a board with the same mtime isn't read again (unless the status setup changed)
+  // read only kanbans that have cards and remember their current or next card and lane; a board with the same parse isn't read again (unless the status setup changed)
   // what the board reads from open notes' text: whether the note is still empty (the Detail filter), and its newest status line (the
   // update on People's cards and in the details, the team lead's quiet cue). A note is read again only when it changed (or the day did)
   // Only plain notes are read: a Kanban task's detail and news are its steps (read with the board; a step that starts with a date is no
@@ -4692,15 +4706,16 @@ export class GanttView extends ItemView {
       if (!(file instanceof TFile)) return;
       const key = `${started}|${sig}`;
       const had = this.cardSteps.get(t.path);
-      // right after a write the parse may still be the old one, so reuse only when the parse is the same too
+      // read again only once the parse is new: right after a write the text is new while the parse is still the old one, and the old
+      // positions would cut the new text into wrong steps (logged as done today). The "changed" event comes with the new parse
       const meta = this.app.metadataCache.getFileCache(file);
-      if (had && had.mtime === file.stat.mtime && had.meta === meta && had.started === key) return void steps.set(t.path, had);
+      if (had && had.meta === meta && had.started === key) return void steps.set(t.path, had);
       const lanes = kanbanLanes(meta, await this.app.vault.cachedRead(file), statuses);
       const step = kanbanStep(lanes, statuses, started);
       read.set(t.path, lanes);
       // the steps held up (in a lane named like a blocked status) by name: the card and the report say which
       const stuck = stepSigns(lanes, statuses, notStarted).stuck.map((c) => cardLabel(c.text));
-      steps.set(t.path, { mtime: file.stat.mtime, meta, started: key, step, stuck, done: [], changed: had?.changed });
+      steps.set(t.path, { meta, started: key, step, stuck, done: [], changed: had?.changed });
     }));
     // when each step was done (for "done since last time"): its ✅ date when the card has one, else the day this computer first saw it done.
     // A step counts wherever it was done (Kanban, the detail panel, another computer), and nothing is written into the notes
@@ -5332,7 +5347,7 @@ export class GanttView extends ItemView {
     d.addClass("is-open");
     // on phones the panel fills the screen (width from CSS)
     if (!Platform.isPhone) d.style.width = `${this.plugin.settings.detailWidth}px`;
-    if (!was && !Platform.isPhone) this.rerender(); // narrow the table to the name column
+    if (!was && !Platform.isPhone && this.layout === "timeline") this.rerender(); // narrow the table to the name column (cards just reflow)
     if (!again) this.holdBar(path, barX, true);
 
     // left-edge width resize handle

@@ -42,8 +42,9 @@ function readBoard(text: string): Board {
     }
     const m = CARD.exec(l);
     if (!m) continue;
+    // the card's block: the lines indented under it, an empty line between two of them included (a trimmed blank inside its content)
     let to = i + 1;
-    while (to < lines.length && /^[ \t]/.test(lines[to])) to++;
+    for (let j = i + 1; j < lines.length && (!lines[j].trim() || /^[ \t]/.test(lines[j])); j++) if (/^[ \t]/.test(lines[j])) to = j + 1;
     const text = m[2].trim();
     const key = [`${m[1] === undefined ? "" : "[?] "}${text.replace(DONE_ON, "").trim()}`, ...lines.slice(i + 1, to).map((s) => s.trimEnd())].join("\n");
     cards.push({ lane, from: i, to, ticked: m[1] !== undefined && m[1] !== " ", text, key });

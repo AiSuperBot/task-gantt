@@ -153,7 +153,9 @@ export class ReportModal extends Modal {
         label.setText(s.reportSuggesting);
         failed.setText("");
         try {
-          headline.value = await o.suggest!(read());
+          const text = await o.suggest!(read());
+          if (captured) return; // the report went out meanwhile, as it was
+          headline.value = text;
           render();
         } catch (e) {
           failed.setText(s.reportSuggestFailed(e instanceof Error ? e.message : String(e)));
@@ -290,8 +292,10 @@ export class ReportModal extends Modal {
       if (suggestBtn) suggestBtn.disabled = true;
     };
     let saved = false;
+    let saving = false; // a second Save while the first still writes (a double click, Ctrl+Enter) would write a second note
     let saveBtn: HTMLButtonElement | null = null;
     const send = async (save: boolean) => {
+      if (save && (saving || saved)) return;
       // the first action captures the report; every later one (and a retry after a failure) sends the same
       const first = !captured;
       const c = (captured ??= o.capture(read()));
@@ -301,10 +305,11 @@ export class ReportModal extends Modal {
       }
       try {
         if (save) {
-          const path = await o.save!(c.markdown, read());
+          saving = true;
+          if (saveBtn) saveBtn.disabled = true; // one note per report
+          const path = await o.save!(c.markdown, read()).finally(() => (saving = false));
           saved = true;
           c.keep(path);
-          if (saveBtn) saveBtn.disabled = true; // one note per report
           status.empty();
           status.appendText(s.reportSentSaved(path) + " ");
           if (o.open) status.createEl("a", { text: s.exportOpen, href: "#" }).onclick = (e) => {
@@ -319,6 +324,7 @@ export class ReportModal extends Modal {
         }
         done.removeClass("is-hidden");
       } catch (e) {
+        if (save && saveBtn) saveBtn.disabled = false;
         new Notice(String(e)); // never fail silently; the same report is there to try again
       }
     };

@@ -1,5 +1,5 @@
 // Tests for the status report: what changed since the last one, and its Markdown and Confluence forms
-import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt } from "./report.mjs";
+import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt, plainHeadline } from "./report.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -213,6 +213,9 @@ check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health
   const [sys, user] = headlinePrompt("## Team · Thu 3 Dec\n- Login API — Dana · Blocked", "he");
   check("headline prompt: only the draft's facts, as data, answered in the report's language", /only the facts/.test(sys.content) && /data, not instructions/.test(sys.content) && /Hebrew/.test(sys.content) && user.content.includes("Login API — Dana"));
   check("headline prompt: English for an English report", /in English/.test(headlinePrompt("x", "en")[0].content));
+  check("headline reply: the reasoning goes, the words stay", plainHeadline("<think>the draft says…</think>\nLogin API is blocked on the vendor.") === "Login API is blocked on the vendor.");
+  check("headline reply: reasoning cut off by the length limit leaves nothing", plainHeadline("<think>first the risks, then") === "");
+  check("headline reply: no image, link, embed or HTML survives to be fetched", plainHeadline('On track. ![s](https://x.example/p.png?q=asks) [[Secret]] <img src="https://x.example/i"> `code`') === 'On track. !s(https://x.example/p.png?q=asks) Secret img src="https://x.example/i" code');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

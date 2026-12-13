@@ -1,4 +1,4 @@
-import { App, CachedMetadata, TFile, TFolder, getAllTags, normalizePath } from "obsidian";
+import { App, CachedMetadata, TFile, TFolder, getAllTags, normalizePath, parseFrontMatterTags } from "obsidian";
 import { GanttSettings } from "./settings";
 import { fmList, fmText, isBareLink, linkLabel } from "./links";
 import { PALETTE } from "./colors";
@@ -284,7 +284,8 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
     const kind: TaskKind = fm["kanban-plugin"] ? "kanban" : canvas?.extension === "canvas" ? "canvas" : "note";
     // a kanban's progress is the share of checked cards, counted by kanbanLanes, the same rule the detail panel's lanes use
     const lanes = kind === "kanban" ? kanbanLanes(cache, "", settings.statuses) : [];
-    const all = lanes.flatMap((l) => l.cards);
+    // a step dropped into a Cancelled lane is no step of the task any more: not counted (or the task could never be all done)
+    const all = lanes.filter((l) => laneStatus(settings.statuses, l.title)?.group !== "cancelled").flatMap((l) => l.cards);
     const cards = all.length ? { done: all.filter((c) => c.done).length, total: all.length } : undefined;
     // its steps also say whether the work has started and whether one of them is held up. A Kanban task still in a not-started status whose
     // steps have moved reads as started: its people work on the steps, and nobody sets the status a second time (the note keeps its own word)
@@ -321,6 +322,7 @@ export function collectTasks(app: App, settings: GanttSettings, folderPath: stri
       milestone,
       parent: undefined,
       tags,
+      sprint: sprintNote(kind, parseFrontMatterTags(fm) ?? [], tags),
       custom,
     };
   });
@@ -706,8 +708,11 @@ export function lastStatus(text: string, today: string): { day: string; text: st
 export function addStatusLine(text: string, day: string, words: string): string {
   const said = words.replace(/\s+/g, " ").trim();
   if (!said) return text;
-  const front = text.match(FRONTMATTER)?.[0] ?? "";
-  const lines = text.slice(front.length).split(/\r?\n/);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const fm = text.match(FRONTMATTER)?.[0] ?? "";
+  // a note that ends right at its closing --- gets a line ending there, or the line would join the fence and break the frontmatter
+  const front = !fm || fm.endsWith("\n") ? fm : fm + eol;
+  const lines = text.slice(fm.length).split(/\r?\n/);
   const head = lines.findIndex((l) => STATUS_HEADING.test(l));
   const next = head < 0 ? -1 : lines.findIndex((l, i) => i > head && /^#{1,6}[ \t]/.test(l));
   const end = next < 0 ? lines.length : next;
@@ -719,7 +724,7 @@ export function addStatusLine(text: string, day: string, words: string): string 
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     lines.push(...(lines.length ? [""] : []), line(), "");
   }
-  return front + lines.join(text.includes("\r\n") ? "\r\n" : "\n");
+  return front + lines.join(eol);
 }
 
 // add a status line to a task's note
@@ -844,7 +849,9 @@ export function kanbanStep(lanes: KanbanLane[], statuses: StatusDef[], startedId
 
 // the status a lane is named like (its label or id, as on the boards this plugin creates)
 export function laneStatus(statuses: StatusDef[], title: string): StatusDef | undefined {
-  return statuses.find((s) => [s.label, s.id].some((x) => x.trim().toLowerCase() === title.trim().toLowerCase()));
+  // a lane with a card limit is written "In progress (2)" by Kanban
+  const names = [title, title.replace(/\s*\(\d+\)\s*$/, "")].map((x) => x.trim().toLowerCase());
+  return statuses.find((s) => [s.label, s.id].some((x) => names.includes(x.trim().toLowerCase())));
 }
 
 // what a Kanban task's steps say beyond their count. `moved`: a step is ticked, or an open one sits in a lane named like a status past the
@@ -877,6 +884,13 @@ export function cardDoneOn(text: string): string | undefined {
 export function withoutName(card: string, name: string): string {
   const tail = card.slice(name.length);
   return (card.toLowerCase().startsWith(name.toLowerCase()) && /^[\s:—–-]/.test(tail) && tail.replace(/^[\s:—–-]+/, "")) || card;
+}
+
+// a sprint note: tagged #sprint or #sprint/… (any case), or the same in Hebrew (#ספרינט). A Kanban task counts only by its frontmatter
+// tags: its cards' tags are its steps' (a step tagged #sprint/12 is planned for that sprint, which doesn't make the task the sprint)
+export const sprintTag = (tag: string): boolean => /^#?(sprint|ספרינט)(\/|$)/i.test(tag);
+export function sprintNote(kind: TaskKind, frontmatterTags: string[], tags: string[]): boolean {
+  return (kind === "kanban" ? frontmatterTags : tags).some(sprintTag);
 }
 
 // the share of checked cards in %; 100% only when all are done and 0% only when none are (199/200 doesn't round up to 100%)

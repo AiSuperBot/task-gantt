@@ -566,7 +566,9 @@ export function planChanges(b: AiBoard, raw: unknown): { edits: Edit[]; errors: 
   if (errors.length) return { edits: [], errors };
   // the cascade on a copy of the board with the moved tasks at their new dates
   if (moved.size) {
-    const copy = b.tasks.map((t) => (moved.has(t.path) ? { ...t, ...moved.get(t.path) } : t));
+    // finished and cancelled work isn't pushed along (as on the board): its dates are its record
+    const closed = (t: Task) => ["completed", "cancelled"].includes(statusGroupOf(b.statuses, t.status) ?? "");
+    const copy = b.tasks.map((t) => (moved.has(t.path) ? { ...t, ...moved.get(t.path) } : closed(t) ? { ...t, deps: [] } : t));
     const pushed = cascadeDates(copy, [...moved.keys()], b.opts);
     if (!pushed) return { edits: [], errors: ["The dependencies of these tasks form a loop, so they can't be rescheduled."] };
     for (const [path, d] of pushed) {

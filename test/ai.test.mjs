@@ -45,6 +45,12 @@ const b = shifted.edits.find((e) => e.name === "Migration");
 check("shift: moves by workdays and keeps the length (5 workdays: Tue 17 → Mon 23)", a && !a.cascaded && a.after.start === "2026-11-17" && a.after.end === "2026-11-23");
 check("shift: the finish-to-start successor is pushed past the weekend, keeping its length", b && b.cascaded && b.after.start === "2026-11-24" && b.after.end === "2026-11-30");
 check("a new start alone keeps the length", planChanges(B1, [{ task: "Migration", start: "2026-11-29" }]).edits[0]?.after.end === "2026-12-03");
+{
+  // finished work after it stays where it was done: its dates are its record (moving them would read as an extension, and reopen it)
+  const done = task({ name: "Runbook", status: "done", start: "2026-11-22", end: "2026-11-23", deps: [{ path: A.path, type: "FS" }] });
+  const moved = planChanges(board([A, done]), [{ task: "adapter", shift_workdays: 2 }]);
+  check("shift: a finished successor isn't pushed along", moved.edits.length === 1 && moved.edits[0].name === "Adapter");
+}
 const st = planChanges(B1, [{ task: "Migration", status: "in progress", assignees: ["Eli", "Noa"] }]);
 check("status by label in any case, people replaced", st.edits[0]?.after.status === "in-progress" && st.edits[0]?.after.assignees.join() === "Eli,Noa" && st.edits.length === 1);
 check("an unknown status is an error naming the allowed ones", planChanges(B1, [{ task: "Migration", status: "Shipped" }]).errors[0]?.includes("To do, In progress, Blocked, Done"));

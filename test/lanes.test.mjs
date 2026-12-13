@@ -73,6 +73,7 @@ check("report: done holds what was finished within the window; cancelled work is
 check("#sprint and #sprint/12 are sprint notes, in any case", isSprint(task({ name: "S", tags: ["sprint"] })) && isSprint(task({ name: "S", tags: ["Sprint/12"] })));
 check("#sprints and #sprint-planning are not", !isSprint(task({ name: "S", tags: ["sprints"] })) && !isSprint(task({ name: "S", tags: ["sprint-planning"] })));
 check("the Hebrew tag counts too: #ספרינט and #ספרינט/12, not #ספרינטים", isSprint(task({ name: "S", tags: ["ספרינט"] })) && isSprint(task({ name: "S", tags: ["ספרינט/12"] })) && !isSprint(task({ name: "S", tags: ["ספרינטים"] })));
+check("what the board read decides: a mission whose step is tagged #sprint/12 stays a mission", !isSprint(task({ name: "M", tags: ["sprint/12"], sprint: false })));
 
 // ── what a mission's card shows ──
 {

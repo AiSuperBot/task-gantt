@@ -1,5 +1,5 @@
 // Tests for buildRows, milestone detection, and group span rollup
-import { bodyOf, withBody, isBare, lastStatus, addStatusLine, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, stepSigns, kanbanArchived, kanbanText, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, setCardDone, withoutName, applyStatus, extension, cardDoneOn, cardLabel, seeSteps, stepsSig } from "./model.mjs";
+import { bodyOf, withBody, isBare, lastStatus, addStatusLine, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, stepSigns, kanbanArchived, kanbanText, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, setCardDone, withoutName, applyStatus, extension, cardDoneOn, cardLabel, seeSteps, stepsSig, sprintNote } from "./model.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -224,6 +224,8 @@ check("tasks at the root come before the folders", mixed[0].kind === "task" && m
 check("kanban: lanes, cards and done", lanesOf(["## To do", "", "- [ ] Header", "- [ ] Footer", "  - [x] nested, not a card", "", "## Done", "", "**Complete**", "- [x] Setup"].join("\n")) === "To do:Header+Footer | Done:Setup✓");
 check("kanban: a list before the first lane is ignored", lanesOf("- [ ] stray\n## L\n- card") === "L:card");
 
+// a sprint note: by its tags; a Kanban task only by its frontmatter tags (its cards' tags are its steps')
+check("sprint: a plain note tagged anywhere, a Kanban task only in its frontmatter", sprintNote("note", [], ["sprint/12"]) && sprintNote("kanban", ["#sprint"], ["sprint"]) && !sprintNote("kanban", [], ["sprint/12", "backend"]));
 // a kanban's current and next card
 const KS = [{ id: "todo", label: "To do", group: "active" }, { id: "in-progress", label: "In progress", group: "active" }, { id: "blocked", label: "Blocked", group: "deferred" }, { id: "done", label: "Done", group: "completed" }];
 const lane = (title, ...cards) => ({ title, cards: cards.map((c) => ({ text: c.replace(/^x /, ""), done: c.startsWith("x ") })) });
@@ -238,6 +240,11 @@ check("steps: nothing ticked and everything in To do is not started", !stepSigns
 check("steps: a tick says the work has started, wherever the card sits", stepSigns([lane("To do", "x a", "b")], KS, NS).moved);
 check("steps: an open card past the not-started lanes says so too", stepSigns([lane("To do", "a"), lane("In progress", "b")], KS, NS).moved && stepSigns([lane("done", "b")], KS, NS).moved);
 check("steps: phase lanes only count their ticks", !stepSigns([lane("שלב 1", "a")], KS, NS).moved && stepSigns([lane("שלב 1", "x a")], KS, NS).moved);
+{
+  // Kanban writes a lane with a card limit as "In progress (2)": still that status's lane
+  const limited = stepSigns([lane("To do", "a"), lane("In progress (2)", "b"), lane("Blocked (2)", "wait for DBA")], KS, NS);
+  check("steps: a lane with a card limit is its status's lane", limited.moved && limited.stuck.map((c) => c.text).join() === "wait for DBA");
+}
 check("steps: a card in a Cancelled lane is no start", !stepSigns([lane("Dropped", "a")], [...KS, { id: "drop", label: "Dropped", group: "cancelled" }], NS).moved);
 check("steps: open cards in a Blocked lane are what the task is held up on", stepSigns([lane("blocked", "wait for DBA", "x old"), lane("To do", "b")], KS, NS).stuck.map((c) => c.text).join() === "wait for DBA" && stepSigns([lane("To do", "b")], KS, NS).stuck.length === 0);
 check("kanban: an archive holding cards means steps were done", kanbanArchived(fakeCache(archived)[0]) && !kanbanArchived(fakeCache("## To do\n- [ ] a")[0]) && !kanbanArchived(null));
@@ -372,6 +379,7 @@ check("addStatusLine: no Status section: above the first dated line", addStatusL
 check("addStatusLine: no section and no dated line: at the end", addStatusLine("---\na: 1\n---\nGoal\n\n\n", "2026-12-06", "sent") === "---\na: 1\n---\nGoal\n\n2026-12-06 — sent\n" && addStatusLine("", "2026-12-06", "sent") === "2026-12-06 — sent\n");
 check("addStatusLine: several lines become one; nothing to say changes nothing", addStatusLine("x\n", "2026-12-06", " a\n b  ") === "x\n\n2026-12-06 — a b\n" && addStatusLine("x\n", "2026-12-06", "  \n") === "x\n");
 check("addStatusLine: a CRLF note stays CRLF", addStatusLine("---\r\na: 1\r\n---\r\n## Status\r\n", "2026-12-06", "sent") === "---\r\na: 1\r\n---\r\n## Status\r\n\r\n2026-12-06 — sent\r\n");
+check("addStatusLine: a note ending at its closing --- keeps its frontmatter", addStatusLine("---\nstatus: todo\n---", "2026-12-14", "sent") === "---\nstatus: todo\n---\n2026-12-14 — sent\n" && addStatusLine("---\n---", "2026-12-14", "sent") === "---\n---\n2026-12-14 — sent\n" && addStatusLine("---\r\na: 1\r\n---", "2026-12-14", "sent") === "---\r\na: 1\r\n---\r\n2026-12-14 — sent\r\n");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

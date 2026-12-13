@@ -1,6 +1,6 @@
 // the board (one column per status) and team (one card per person) layouts: the pure part (the screen is in view.ts)
 import type { StatusDef, Task } from "./types";
-import { anchorEnd, anchorStart, statusGroupOf } from "./model";
+import { anchorEnd, anchorStart, sprintTag, statusGroupOf } from "./model";
 import { dayIndex } from "./timeline";
 import { linkLabel } from "./links";
 import { isOpen } from "./filter";
@@ -44,9 +44,9 @@ export function byPerson(tasks: Task[], everyone: string[], none: string, me?: s
   return [...out].sort(([x], [y]) => rank(x) - rank(y) || x.localeCompare(y));
 }
 
-// a sprint note: tagged #sprint or #sprint/… (any case), or the same in Hebrew (#ספרינט); its dates are the sprint's and its name carries the goal
+// a sprint note (see sprintNote: read when the board collects its tasks); its dates are the sprint's and its name carries the goal
 export function isSprint(t: Task): boolean {
-  return t.tags.some((x) => /^(sprint|ספרינט)(\/|$)/i.test(x));
+  return t.sprint ?? t.tags.some(sprintTag);
 }
 
 // when a card sits on the board. [from, to] is the sprint (else two weeks either side of today): finished work done (else due, when no day was

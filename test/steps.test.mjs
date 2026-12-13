@@ -40,6 +40,8 @@ check("untick in Done without an In progress lane: back to To do", act(board(lan
 check("tick in Blocked: to Done too", act(board(lane("In progress"), lane("Blocked", "- [ ] wait"), lane("Done")), "- [ ] wait", "wait", true)?.text === board(lane("In progress"), lane("Blocked"), lane("Done", "**Complete**", "- [x] wait")));
 const nested = board(lane("In progress", "- [ ] b", "\t- [ ] sub 1", "\t- [x] sub 2 [[Link]]", "- [ ] c"), lane("Done"));
 check("tick: the whole card moves, with what is indented under it", act(nested, "- [ ] b", "b", true)?.text === board(lane("In progress", "- [ ] c"), lane("Done", "**Complete**", "- [x] b", "\t- [ ] sub 1", "\t- [x] sub 2 [[Link]]")));
+const paragraphs = board(lane("In progress", "- [ ] backup", "    keep the old one", "", "    use the nightly job, keep 14 days", "- [ ] c"), lane("Done"));
+check("tick: a card whose content has an empty line between paragraphs moves whole", act(paragraphs, "- [ ] backup", "backup", true)?.text === board(lane("In progress", "- [ ] c"), lane("Done", "**Complete**", "- [x] backup", "    keep the old one", "", "    use the nightly job, keep 14 days")));
 const twins = board(lane("In progress", "- [ ] same", "- [ ] same"), lane("Done"));
 const second = stepAction(twins, twins.split("\n").lastIndexOf("- [ ] same"), "same", true, STATUSES, CFG);
 check("tick: of two steps with the same words, the one ticked moves", second?.text === board(lane("In progress", "- [ ] same"), lane("Done", "**Complete**", "- [x] same")));

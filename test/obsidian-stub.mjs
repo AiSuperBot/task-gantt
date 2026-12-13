@@ -9,6 +9,9 @@ export function normalizePath(p) {
 export function getAllTags() {
   return null;
 }
+export function parseFrontMatterTags() {
+  return null;
+}
 // stubs for UI helpers columns.ts imports; tests never paint
 export function setIcon() {}
 export class Notice {}

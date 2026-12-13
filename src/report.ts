@@ -164,6 +164,12 @@ export function headlinePrompt(draft: string, lang: "en" | "he"): ChatMsg[] {
   ];
 }
 
+// the server's headline as plain words for the field: no reasoning block (one cut off by the length limit included), and no link, image,
+// embed or HTML, since the model reads what anyone on the team writes and the preview and the saved note would fetch what it points at
+export function plainHeadline(reply: string): string {
+  return reply.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, "").replace(/[<>[\]`\\]/g, "").trim();
+}
+
 // ---- the report as a document, then written out ----
 
 // a line of the report (its words, names already isolated by the view) and an optional word set apart after it ("new")

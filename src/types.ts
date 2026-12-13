@@ -61,6 +61,7 @@ export interface Task {
   milestone: boolean;
   parent?: string; // resolved parent task path
   tags: string[]; // tags (without #, frontmatter + inline)
+  sprint?: boolean; // a sprint note (model.ts sprintNote: a Kanban task's card tags don't count); without it, read from the tags
   // custom field values keyed by CustomField.id; unset fields are absent
   custom: Record<string, CustomValue>;
   bare?: boolean; // its note is still empty (only headings, comments, empty steps); read by the board only when something needs it
