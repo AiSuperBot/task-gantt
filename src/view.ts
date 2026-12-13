@@ -1,6 +1,6 @@
 import { type App, CachedMetadata, Component, ItemView, Keymap, Menu, MarkdownRenderer, PaneType, Platform, Scope, WorkspaceLeaf, normalizePath, setIcon, Notice, TFile, TFolder, ViewStateResult, moment } from "obsidian";
 import type GanttPlugin from "./main";
-import { CONFLUENCE_KEY, ME_KEY, REPORT_FOLDER_KEY, isLead, localText } from "./settings";
+import { CONFLUENCE_KEY, ME_KEY, REPORT_FOLDER_KEY, confirmStatusDelete, isLead, localText } from "./settings";
 import { Task, TaskKind, Row, ZoomMode, DepType, GanttViewState, Layout, VIEW_TYPE_GANTT, Filter, FilterMatch, FilterPreset, DateFilterItem, CategoryFilter, CategoryField, CategoryOp, TextFilter, TextOp, DateValue, DateOp, DateField, DateUnit, DateDir, StatusDef, StatusGroup, STATUS_GROUPS } from "./types";
 import {
   collectTasks,
@@ -49,7 +49,7 @@ import {
   lastStatus,
   writeStatusLine,
 } from "./model";
-import { autoStatusChanges, autoStatusTargets, keptBySteps, renameAutoStatusId, cascadeDates, depViolated, endForDuration, isWorkday, keepDurationOnStartChange, offDayGradient, parseDuration, prevWorkday, scheduleOptions, successorClosure, taskDuration, weekStart, workdaysBetween, wouldLoop } from "./schedule";
+import { autoStatusChanges, autoStatusTargets, keptBySteps, cascadeDates, depViolated, endForDuration, isWorkday, keepDurationOnStartChange, offDayGradient, parseDuration, prevWorkday, scheduleOptions, successorClosure, taskDuration, weekStart, workdaysBetween, wouldLoop } from "./schedule";
 import { stepAction } from "./steps";
 import {
   DateRange,
@@ -975,8 +975,11 @@ export class GanttView extends ItemView {
   private renderCards(list: Task[]): void {
     const prev = this.boardMain?.hasClass("ogantt-cards") ? this.boardMain : null;
     const keep = prev?.clientHeight ? { top: prev.scrollTop, left: prev.scrollLeft } : null; // a hidden tab reads 0
-    // keyboard focus stays on its card across the redraw (it would fall to the page)
-    const focused = prev?.contains(activeDocument.activeElement) ? (activeDocument.activeElement as HTMLElement).closest<HTMLElement>(".ogantt-kcard")?.dataset.path : undefined;
+    // keyboard focus stays on its card across the redraw (it would fall to the page): the same copy of a shared task, under the same person
+    const card = prev?.contains(activeDocument.activeElement) ? (activeDocument.activeElement as HTMLElement).closest<HTMLElement>(".ogantt-kcard") : null;
+    const focused = card?.dataset.path;
+    const copies = (box: HTMLElement) => box.querySelectorAll<HTMLElement>(`.ogantt-kcard[data-path="${CSS.escape(focused!)}"]`);
+    const nth = card ? Array.from(copies(prev!)).indexOf(card) : 0;
     this.rows = []; // so row code (export, keyboard) never sees stale rows
     this.paintWindow = null;
     this.conflicts = this.lateTasks();
@@ -996,7 +999,7 @@ export class GanttView extends ItemView {
     if (this.layout === "board") this.renderBoard(main, cards);
     else this.renderTeam(main, cards);
     if (keep) (main.scrollTop = keep.top), (main.scrollLeft = keep.left);
-    if (focused) main.querySelector<HTMLElement>(`.ogantt-kcard[data-path="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (focused) (copies(main)[nth] ?? copies(main)[0])?.focus({ preventScroll: true });
   }
 
   // the board: a column per status (settings order, no cancelled column), cards needing attention on top. Finished columns fold away
@@ -2365,7 +2368,7 @@ export class GanttView extends ItemView {
     if (filters.length >= 2) {
       const match = host.createDiv({ cls: "ogantt-filter-match" });
       match.createSpan({ cls: "ogantt-filter-match-label", text: tr().dfMatchLabel });
-      const sel = match.createEl("select", { cls: "dropdown" });
+      const sel = match.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfMatchLabel } });
       for (const [val, text] of [["all", tr().dfMatchAll], ["any", tr().dfMatchAny]] as [FilterMatch, string][]) {
         const o = sel.createEl("option", { text, value: val });
         if (val === this.filterMatch) o.selected = true;
@@ -2433,7 +2436,7 @@ export class GanttView extends ItemView {
 
   // open the just-added filter's editor
   private openLastFilterEditor(): void {
-    const chips = this.filterHost.querySelectorAll(".ogantt-filter-chip");
+    const chips = this.filterHost.querySelectorAll(".ogantt-filter-chip:not(.ogantt-history-chip)"); // (the older-work chip comes after them)
     const last = chips[chips.length - 1] as HTMLElement | undefined;
     if (last) this.openFilterEditor(last, this.filters.length - 1);
   }
@@ -2578,7 +2581,7 @@ export class GanttView extends ItemView {
   // category editor body
   private renderCategoryEditor(menu: HTMLElement, f: CategoryFilter, commit: () => void, rebuild: () => void): void {
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
-    const opSel = opRow.createEl("select", { cls: "dropdown" });
+    const opSel = opRow.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfCondition(this.filterFieldLabel(f)) } });
     for (const op of ["is", "isNot", "empty", "notEmpty"] as CategoryOp[]) {
       const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
@@ -2607,7 +2610,7 @@ export class GanttView extends ItemView {
   // text (task name) editor body
   private renderTextEditor(menu: HTMLElement, f: TextFilter, commit: () => void): void {
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
-    const opSel = opRow.createEl("select", { cls: "dropdown" });
+    const opSel = opRow.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfCondition(this.filterFieldLabel(f)) } });
     for (const op of ["is", "isNot", "contains", "notContains", "startsWith", "endsWith"] as TextOp[]) {
       const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
@@ -2641,7 +2644,7 @@ export class GanttView extends ItemView {
       }
     };
     const opRow = menu.createDiv({ cls: "ogantt-datemenu-val" });
-    const opSel = opRow.createEl("select", { cls: "dropdown" });
+    const opSel = opRow.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfCondition(this.filterFieldLabel(f)) } });
     for (const op of ["is", "before", "after", "onOrBefore", "onOrAfter", "empty", "notEmpty"] as DateOp[]) {
       const o = opSel.createEl("option", { text: this.opLabel(op), value: op });
       if (op === f.op) o.selected = true;
@@ -2658,7 +2661,7 @@ export class GanttView extends ItemView {
     if (f.op === "empty" || f.op === "notEmpty") return;
 
     const body = menu.createDiv({ cls: "ogantt-datemenu-val" });
-    const modeSel = body.createEl("select", { cls: "dropdown" });
+    const modeSel = body.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfWhichDate(this.filterFieldLabel(f)) } });
     const modes: [string, string][] = [
       ["today", tr().today], ["yesterday", tr().dfYesterday], ["tomorrow", tr().dfTomorrow],
       ["specific", tr().dfKindSpecific], ["relative", tr().dfKindRelative],
@@ -2673,32 +2676,32 @@ export class GanttView extends ItemView {
 
     const v = f.value;
     if (v?.kind === "specific") {
-      const inp = body.createEl("input", { type: "date" });
+      const inp = body.createEl("input", { type: "date", attr: { "aria-label": this.filterFieldLabel(f) } });
       inp.value = v.date;
       inp.onchange = () => { if (inp.value) { v.date = inp.value; commit(); } };
     } else if (v?.kind === "relative") {
-      const num = body.createEl("input", { type: "number", cls: "ogantt-datemenu-num" });
+      const num = body.createEl("input", { type: "number", cls: "ogantt-datemenu-num", attr: { "aria-label": tr().dfAmount } });
       num.min = "1";
       num.value = String(v.amount);
       num.onchange = () => { const n = Math.max(1, Math.floor(+num.value || 1)); v.amount = n; num.value = String(n); commit(); };
-      const unitSel = body.createEl("select", { cls: "dropdown" });
+      const unitSel = body.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfUnit } });
       for (const [u, text] of [["day", tr().dfDay], ["week", tr().dfWeek], ["month", tr().dfMonth]] as [DateUnit, string][]) {
         const o = unitSel.createEl("option", { text, value: u });
         if (u === v.unit) o.selected = true;
       }
       unitSel.onchange = () => { v.unit = unitSel.value as DateUnit; commit(); };
-      const dirSel = body.createEl("select", { cls: "dropdown" });
+      const dirSel = body.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().dfAgoOrAhead } });
       for (const [d, text] of [["fromNow", tr().dfFromNow], ["ago", tr().dfAgo]] as [DateDir, string][]) {
         const o = dirSel.createEl("option", { text, value: d });
         if (d === v.dir) o.selected = true;
       }
       dirSel.onchange = () => { v.dir = dirSel.value as DateDir; commit(); };
     } else if (v?.kind === "range") {
-      const from = body.createEl("input", { type: "date" });
+      const from = body.createEl("input", { type: "date", attr: { "aria-label": `${this.filterFieldLabel(f)}: ${tr().dfFrom}` } });
       from.value = v.from;
       from.onchange = () => { if (from.value) { v.from = from.value; commit(); } };
       body.createSpan({ cls: "ogantt-datemenu-sep", text: tr().dfRangeTo });
-      const to = body.createEl("input", { type: "date" });
+      const to = body.createEl("input", { type: "date", attr: { "aria-label": `${this.filterFieldLabel(f)}: ${tr().dfRangeTo}` } });
       to.value = v.to;
       to.onchange = () => { if (to.value) { v.to = to.value; commit(); } };
     }
@@ -2982,7 +2985,11 @@ export class GanttView extends ItemView {
   private openStatusEditor(anchor: HTMLElement, st?: StatusDef): void {
     const s = this.plugin.settings;
     const draft: StatusDef = st ?? { ...newStatus(s.statuses, ""), id: "" };
-    const persist = () => void this.plugin.saveLook();
+    // a status's name and group decide how boards read their steps (done, blocked, started lanes), so the boards read again, as from Settings
+    const persist = () => {
+      void this.plugin.saveSettings();
+      this.plugin.settingTab?.refreshIfOpen();
+    };
     // a draft without a name isn't saved yet
     const save = () => { if (s.statuses.includes(draft)) persist(); };
     openPopover(anchor, "ogantt-statusmenu", (menu, close) => {
@@ -3009,7 +3016,7 @@ export class GanttView extends ItemView {
         dot.style.background = c;
         menu.querySelectorAll(".ogantt-swatch.is-active").forEach((el) => el.removeClass("is-active"));
         menu.querySelector(`.ogantt-swatch[aria-label="${c}"]`)?.addClass("is-active");
-        save();
+        if (s.statuses.includes(draft)) void this.plugin.saveLook(); // a colour only needs a redraw
       });
       const foot = menu.createDiv({ cls: "ogantt-statusmenu-foot" });
       const group = foot.createEl("select", { cls: "dropdown", attr: { "aria-label": tr().setStatusGroup } });
@@ -3021,19 +3028,7 @@ export class GanttView extends ItemView {
         setIcon(del, "trash-2");
         del.onclick = () => {
           close();
-          new ConfirmModal(this.app, {
-            title: tr().setStatusesHeading,
-            // statuses apply vault-wide, so notes outside this board count too
-            body: tr().confirmDeleteStatus(st.label, this.app.vault.getMarkdownFiles().filter((f) => this.app.metadataCache.getFileCache(f)?.frontmatter?.[s.keys.status] === st.id).length),
-            confirmText: tr().menuDelete,
-            cancelText: tr().cancel,
-            onConfirm: () => {
-              const at = s.statuses.indexOf(st);
-              if (at >= 0) s.statuses.splice(at, 1);
-              renameAutoStatusId(this.plugin.settings.autoStatus, st.id, null);
-              persist();
-            },
-          }).open();
+          confirmStatusDelete(this.app, s, st, persist);
         };
       }
       if (!st) window.setTimeout(() => name.focus(), 0);

@@ -71,19 +71,41 @@ export function renameStatusInFilters(s: GanttSettings, from: string, to: string
     for (const f of list) if (f.kind === "category" && f.field === "status") f.values = f.values.map((v) => (v === from ? to : v));
 }
 
+// asks before a status goes, saying how many notes hold it (statuses apply vault-wide, so notes outside any board count too); `done` saves
+// once it is gone. The legend and the settings tab both ask this way
+export function confirmStatusDelete(app: App, s: GanttSettings, st: StatusDef, done: () => void): void {
+  new ConfirmModal(app, {
+    title: tr().setStatusesHeading,
+    body: tr().confirmDeleteStatus(st.label, app.vault.getMarkdownFiles().filter((f) => app.metadataCache.getFileCache(f)?.frontmatter?.[s.keys.status] === st.id).length),
+    confirmText: tr().menuDelete,
+    cancelText: tr().cancel,
+    onConfirm: () => {
+      const at = s.statuses.indexOf(st);
+      if (at >= 0) s.statuses.splice(at, 1);
+      renameAutoStatusId(s.autoStatus, st.id, null);
+      done();
+    },
+  }).open();
+}
+
+// a folder as typed ("Projects/", "/Projects", "/") as the vault names it ("Projects", "" for the vault itself)
+export const folderPath = (typed: string): string => typed.trim().replace(/^\/+|\/+$/g, "");
+
 // statuses the last renames wrote, so the next rename finds them before the metadata cache catches up
 const written = new Map<string, string>();
 let renaming: Promise<unknown> = Promise.resolve();
 
-// after a status id change, rewrite the notes holding it under the default folder; returns how many were written. Notes in a read-only
-// room aren't written. Back-to-back renames run one after another (no note is left on a dead id). Not undoable with Ctrl+Z
-export function renameStatusInNotes(app: App, root: string, key: string, from: string, to: string): Promise<number> {
+// after a status id change, rewrite the notes holding it under the boards' folders (`roots`, "" for the whole vault); returns how many were
+// written. Notes in a read-only room aren't written. Back-to-back renames run one after another (no note is left on a dead id). Not
+// undoable with Ctrl+Z
+export function renameStatusInNotes(app: App, roots: string[], key: string, from: string, to: string): Promise<number> {
   const run = renaming.then(async () => {
     const rooms = (app as unknown as { plugins?: { plugins?: Record<string, { canWrite?: (path: string) => boolean | null }> } }).plugins?.plugins?.["vault-rooms"];
     let n = 0;
     for (const file of app.vault.getMarkdownFiles()) {
-      if (root && !file.path.startsWith(root + "/")) continue;
-      if ((written.get(file.path) ?? app.metadataCache.getFileCache(file)?.frontmatter?.[key]) !== from) continue;
+      if (!roots.some((root) => !root || file.path.startsWith(root + "/"))) continue;
+      // what the last rename wrote, or the parse, may be the newer of the two (the write below checks the note itself)
+      if (written.get(file.path) !== from && app.metadataCache.getFileCache(file)?.frontmatter?.[key] !== from) continue;
       if (rooms?.canWrite?.(file.path) === false) continue;
       await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
         if (fm[key] === from) {
@@ -411,7 +433,7 @@ export class GanttSettingTab extends PluginSettingTab {
     setting.addText((t) => {
       t.setPlaceholder(tr().setDefaultFolderPlaceholder).setValue(s.rootFolder);
       t.inputEl.addEventListener("change", () => {
-        s.rootFolder = t.getValue().trim();
+        s.rootFolder = folderPath(t.getValue());
         this.save();
       });
     });
@@ -599,10 +621,10 @@ export class GanttSettingTab extends PluginSettingTab {
   }
 
   // a colour control: a swatch button that opens the palette (+ custom)
-  private ctlColor(setting: Setting, get: () => string, set: (color: string) => void): Setting {
+  private ctlColor(setting: Setting, get: () => string, set: (color: string) => void, name?: string): Setting {
     return setting.addButton((b) => {
       b.buttonEl.addClass("ogantt-swatch");
-      b.buttonEl.setAttr("aria-label", tr().setStatusColor);
+      b.buttonEl.setAttr("aria-label", name ? `${tr().setStatusColor}: ${name}` : tr().setStatusColor); // a row's own name, or every row reads the same
       b.buttonEl.style.background = get();
       b.onClick(() => pickColor(b.buttonEl, get(), (c) => {
         set(c);
@@ -616,7 +638,11 @@ export class GanttSettingTab extends PluginSettingTab {
   // this device's name lives in local storage, not data.json (it differs per person in a shared vault)
   private ctlMe(setting: Setting): void {
     const app = this.plugin.app;
-    setting.addText((t) => t.setValue((app.loadLocalStorage(ME_KEY) as string | null) ?? "").onChange((v) => app.saveLocalStorage(ME_KEY, v.trim() || null)));
+    setting.addText((t) => {
+      t.setValue((app.loadLocalStorage(ME_KEY) as string | null) ?? "").onChange((v) => app.saveLocalStorage(ME_KEY, v.trim() || null));
+      // open boards follow once it is typed: your card first, and no "Which one is you?"
+      t.inputEl.addEventListener("change", () => void this.plugin.saveLook());
+    });
   }
 
   // team lead tools on this computer (local storage too): the switch redraws open boards (a button, a layout and a cue) and this page, whose
@@ -693,6 +719,7 @@ export class GanttSettingTab extends PluginSettingTab {
       .addText((t) => {
         // the id changes and saves only on commit (so automatic status never runs on a half-typed id); the automatic-status targets follow it
         t.setPlaceholder(tr().setStatusId).setValue(st.id);
+        t.inputEl.setAttr("aria-label", `${tr().setStatusId}: ${st.label}`);
         t.inputEl.addEventListener("change", () => void (async () => {
           const was = st.id;
           const id = t.getValue().trim();
@@ -704,13 +731,15 @@ export class GanttSettingTab extends PluginSettingTab {
           renameStatusInFilters(this.plugin.settings, was, id);
           this.plugin.renameStatusInTabs(was, id);
           this.save();
-          // the notes holding it follow (left behind, finished work would read as open)
-          const n = await renameStatusInNotes(this.app, this.plugin.settings.rootFolder ?? "", this.plugin.settings.keys.status, was, id);
+          this.redraw(); // the automatic-status choices list the new id (on commit only, so typing isn't cut off)
+          // the notes holding it follow, under every board's folder (left behind, finished work would read as open)
+          const n = await renameStatusInNotes(this.app, this.plugin.boardFolders(), this.plugin.settings.keys.status, was, id);
           if (n) new Notice(tr().statusIdRenamed(n));
         })());
       })
       .addText((t) => {
         t.setPlaceholder(tr().setStatusLabel).setValue(st.label).onChange((v) => { st.label = v; this.dirty = true; }); // saved on commit (below)
+        t.inputEl.setAttr("aria-label", `${tr().setStatusLabel}: ${st.label}`);
         // the heading icon and collapse state kept by name move once, on commit
         let was = st.label;
         t.inputEl.addEventListener("change", () => {
@@ -732,17 +761,13 @@ export class GanttSettingTab extends PluginSettingTab {
           })
           .selectEl.setAttr("aria-label", tr().setStatusGroup);
       });
-    this.ctlColor(setting, () => st.color, (c) => (st.color = c))
+    this.ctlColor(setting, () => st.color, (c) => (st.color = c), st.label)
       .addExtraButton((b) =>
-        b.setIcon("trash").setTooltip(tr().setDeleteTooltip).onClick(() => {
-          // locate the row by identity, not by index, so a reordered list can't take out the wrong one
-          const live = this.plugin.settings.statuses;
-          const at = live.indexOf(st);
-          if (at >= 0) live.splice(at, 1);
-          renameAutoStatusId(this.plugin.settings.autoStatus, st.id, null);
+        // asked first, as in the legend (deleting Done by a slip would turn every finished task open); the row goes by identity, not index
+        b.setIcon("trash").setTooltip(`${tr().setDeleteTooltip}: ${st.label}`).onClick(() => confirmStatusDelete(this.app, this.plugin.settings, st, () => {
           this.save();
           this.redraw();
-        })
+        }))
       );
   }
 
@@ -878,7 +903,7 @@ export class GanttSettingTab extends PluginSettingTab {
   // one row per explicitly coloured tag; a row exists only when a colour is set, so it's never empty
   private ctlTagColorRow(setting: Setting, tc: { name: string; color: string }): void {
     setting.addText((t) => t.setValue(tc.name).setDisabled(true));
-    this.ctlColor(setting, () => tc.color, (c) => (tc.color = c))
+    this.ctlColor(setting, () => tc.color, (c) => (tc.color = c), tc.name)
       .addExtraButton((b) =>
         b.setIcon("x").setTooltip(tr().confirmDropTagColorOk).onClick(() => this.confirmRemoveTagColor(tc))
       );

@@ -64,6 +64,13 @@ const STRINGS = {
   dfMatchLabel: "Show items matching", // "show items matching"
   dfMatchAll: "Match all", // match all
   dfMatchAny: "Match any", // match any
+  // the filter editor's controls as a screen reader names them
+  dfCondition: (field: string) => `${field} condition`,
+  dfWhichDate: (field: string) => `${field}: which date`,
+  dfAmount: "How many",
+  dfUnit: "Days, weeks or months",
+  dfAgoOrAhead: "Ago or from now",
+  dfFrom: "from",
   // filter presets
   presetBuiltinHeading: "Built-in", // built-in heading
   presetUserHeading: "Saved", // saved heading

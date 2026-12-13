@@ -1,5 +1,5 @@
 import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
-import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab, isLead } from "./settings";
+import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab, folderPath, isLead } from "./settings";
 import { GanttView, SEEN_KEY, SHOTS_KEY } from "./view";
 import { moveShots, readShots } from "./report";
 import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
@@ -272,7 +272,15 @@ export default class GanttPlugin extends Plugin {
 
   // after a status id change, the open tabs' filters follow it
   renameStatusInTabs(from: string, to: string): void {
-    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) if (leaf.view instanceof GanttView) leaf.view.renameStatusFilter(from, to);
+    // a tab not shown since startup is loaded first (its filters live in the view)
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) void leaf.loadIfDeferred().then(() => { if (leaf.view instanceof GanttView) leaf.view.renameStatusFilter(from, to); });
+  }
+
+  // every folder a board is kept for: the default one, those with a saved setup and those open in a tab ("" is the whole vault)
+  boardFolders(): string[] {
+    const open = this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT).map((l) => l.getViewState().state?.folder);
+    const saved = Object.keys(this.settings.boards).filter((k) => k.startsWith("folder:")).map((k) => k.slice(7));
+    return [...new Set([this.settings.rootFolder ?? "", ...saved, ...open].filter((f): f is string => typeof f === "string").map(folderPath))];
   }
 
   async loadSettings(): Promise<void> {
