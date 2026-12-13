@@ -4268,7 +4268,7 @@ export class GanttView extends ItemView {
       const sw = this.spanW(row.span.start, row.span.end);
       const rg = this.svgEl("g", { class: "ogantt-bar-g ogantt-rollup-g" + (t.path === this.selectedPath ? " is-selected" : ""), "data-path": t.path });
       rg.appendChild(this.svgEl("rect", { x: sx, y, width: sw, height: h, rx: 4, class: "ogantt-bar ogantt-rollup-bar", fill: fill(t) }));
-      this.drawLabel(rg, t, sx + sw + LABEL_GAP, cyMid, group, row.group);
+      this.drawLabel(rg, t, sx + sw + LABEL_GAP, cyMid, row.group);
       rg.addEventListener("pointerenter", (e) => this.showCard(t, e));
       open(rg);
       layer.appendChild(rg);
@@ -4327,7 +4327,7 @@ export class GanttView extends ItemView {
     const todayEnd = this.dayX(this.today() + 1);
     const tail = overdue && todayEnd > rx ? todayEnd : rx;
     if (tail > rx) g.appendChild(this.svgEl("rect", { x: rx, y: cyMid - 2, width: tail - rx, height: 4, rx: 2, class: "ogantt-late-tail" }));
-    this.drawLabel(g, t, tail + LABEL_GAP, cyMid, group, row.group);
+    this.drawLabel(g, t, tail + LABEL_GAP, cyMid, row.group);
     g.addEventListener("pointerenter", (e) => {
       if (!this.readOnly(t.path)) handles?.show(t, g, lx, rx, cyMid);
       this.showCard(t, e);
@@ -4379,7 +4379,7 @@ export class GanttView extends ItemView {
   // to the right of a bar: assignee avatars (initials; overlapping for a shared task), the label (assignees; the task name is in the table on the left) and tag pills; ✓ marks
   // completed and ⚠ overdue. What the heading already says isn't repeated: grouped by assignee, the heading's person is left out and the others follow a "+";
   // grouped by tag, the heading's tag is left out. In an export the ✓ is drawn in the name column, so only people and tags follow the bar
-  private drawLabel(g: SVGElement, t: Task, x: number, cy: number, group: StatusGroup | undefined, heading: string): void {
+  private drawLabel(g: SVGElement, t: Task, x: number, cy: number, heading: string): void {
     // with the Assignee column in the table, neither initials nor names are repeated here
     const listed = !this.bare && this.visibleColumns().some((c) => c.id === "assignee");
     const people = listed ? [] : besideHeading(t.assignees, "assignees", this.groupBy, heading);
@@ -4954,22 +4954,11 @@ export class GanttView extends ItemView {
   // an exception's reason in words: the due date, the blocking status (since when, its reason in the field after it), the predecessors
   // waited on, the urgent work that interrupted and whose it is
   private reasonOf(t: Task, e: Exception): string {
-    const { statuses, dateFormat } = this.plugin.settings;
+    const { dateFormat } = this.plugin.settings;
     const names = (us: Task[] | undefined) => (us ?? []).map((u) => isolate(u.name) + (u.assignees.length ? ` (${u.assignees.map(linkLabel).join(", ")})` : "")).join(", ");
     switch (e) {
-      case "urgent": return tr().excUrgent;
-      case "overdue": {
-        // an overdue task that was extended says so: its first plan and how many times it moved
-        const was = t.extensions && t.planned ? ` · ${tr().plannedOn(formatDate(t.planned, dateFormat))} · ${tr().extendedTimes(t.extensions)}` : "";
-        return tr().attOverdue(formatDate(anchorEnd(t)!, dateFormat)) + was;
-      }
-      case "blocked": {
-        const s = statuses.find((x) => x.id === t.status);
-        // held up on a step while its own status isn't a blocked one (a Kanban task): the step is the reason
-        if (s?.group !== "deferred" && t.stuck) return tr().attStuck((this.cardSteps.get(t.path)?.stuck ?? []).map((c) => isolate(withoutName(c, t.name))).join(", "), t.stuck);
-        const label = s?.label ?? t.status ?? ""; // its reason is in the field after it
-        return t.blockedSince ? tr().attSince(label, formatDate(t.blockedSince, dateFormat), this.blockedDays(t) ?? 0) : label;
-      }
+      // the same words as the report's (its English words are these)
+      case "urgent": case "overdue": case "blocked": return this.reportReason(t, e, reportWords("en"), (d) => formatDate(d, dateFormat));
       case "dependency": {
         const cal = scheduleOptions(this.plugin.settings).cal;
         const preds = t.deps.map((d) => [d, this.tasks.find((x) => x.path === d.path)] as const)

@@ -267,7 +267,6 @@ export interface GcalSyncState {
   id: string; // event id
   hash: string; // local fingerprint at last sync
   etag: string; // event etag at last sync (echo detection)
-  at: number; // synced at (epoch ms)
   link?: string; // the event's htmlLink
 }
 

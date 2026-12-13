@@ -658,9 +658,6 @@ button.ogantt-preset-del {
   width: 16px;
   height: 16px;
 }
-.ogantt-opt select {
-  font-size: 0.95em;
-}
 /* the legend is a thin row under the toolbar (more statuses never shift the controls above) */
 .ogantt-legend {
   display: flex;

@@ -157,7 +157,7 @@ async function pushPass(plugin: GanttPlugin, skip: Set<string>): Promise<void> {
     const knownId = fmId != null && fmId !== "" ? String(fmId) : "";
     let st = g.state[t.path];
     // adopt a link created on another device
-    if (!st && knownId) st = g.state[t.path] = { id: knownId, hash: "", etag: "", at: 0 };
+    if (!st && knownId) st = g.state[t.path] = { id: knownId, hash: "", etag: "" };
     const excerpt = await excerptOf(plugin, t.path);
     const hash = taskHash(t, excerpt);
     if (st && st.hash === hash) continue;
@@ -175,7 +175,7 @@ async function pushPass(plugin: GanttPlugin, skip: Set<string>): Promise<void> {
     } else {
       ev = await createFor(plugin, t, payload);
     }
-    g.state[t.path] = { id: ev.id, hash, etag: ev.etag ?? "", at: Date.now(), link: ev.htmlLink };
+    g.state[t.path] = { id: ev.id, hash, etag: ev.etag ?? "", link: ev.htmlLink };
     if (knownId !== ev.id) await writeGcalId(plugin, t.path, ev.id);
   }
 }
@@ -275,7 +275,6 @@ async function pullPass(plugin: GanttPlugin, retried = false): Promise<Set<strin
     };
     st.hash = taskHash(after, excerpt);
     st.etag = ev.etag ?? "";
-    st.at = Date.now();
     st.link = ev.htmlLink ?? st.link;
     justPulled.add(path);
     // titles never flow back (file renames are risky); the next push restores the task's name

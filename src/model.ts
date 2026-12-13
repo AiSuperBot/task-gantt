@@ -933,16 +933,9 @@ export function kanbanArchived(cache: CachedMetadata | null): boolean {
   return (cache?.listItems ?? []).some((li) => li.position.start.line > end);
 }
 
-// the note's text with one card checked or unchecked; null when that line no longer holds the same card (the board changed after it was read).
-// A card without a checkbox gets one. A check adds nothing; an uncheck removes any "✅ date" (as the Tasks plugin, or 2.17.0 to 2.17.2, wrote it)
+// a card line ticked or not: a card without a checkbox gets one, a check adds nothing, and an uncheck removes any "✅ date" (as the Tasks
+// plugin, or 2.17.0 to 2.17.2, wrote it); null when the line isn't a card
 const CARD_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+)(?:\[.\]\s+)?([^\n]*?)(\r?)$/;
-export function setCardDone(text: string, line: number, card: string, done: boolean): string | null {
-  const lines = text.split("\n");
-  if (CARD_LINE.exec(lines[line] ?? "")?.[2].trim() !== card) return null;
-  lines[line] = tickLine(lines[line], done)!;
-  return lines.join("\n");
-}
-// one card line ticked or not, by the rule above; null when the line isn't a card
 export function tickLine(line: string, done: boolean): string | null {
   const m = CARD_LINE.exec(line);
   return m && `${m[1]}[${done ? "x" : " "}] ${done ? m[2] : m[2].replace(new RegExp(DONE_ON.source, "g"), "")}${m[3]}`;

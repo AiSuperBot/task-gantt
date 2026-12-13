@@ -161,10 +161,21 @@ export default class GanttPlugin extends Plugin {
   private moveBoards(from: string, to: string): void {
     const boards = this.settings.boards;
     let moved = false;
+    const under = (path: string) => path === from || path.startsWith(from + "/");
+    const shift = (path: string) => (under(path) ? to + path.slice(from.length) : path);
+    // "folder:<path>" keys (board setups, folder heading icons) of the renamed folder and its subfolders follow it
+    const rekey = (map: Record<string, unknown>) => {
+      for (const key of Object.keys(map)) {
+        if (!key.startsWith("folder:") || !under(key.slice(7))) continue;
+        map[`folder:${shift(key.slice(7))}`] = map[key];
+        delete map[key];
+        moved = true;
+      }
+    };
     // the default folder follows too (left on the old name, automatic status silently stops)
     const root = this.settings.rootFolder ?? "";
-    if (root && (root === from || root.startsWith(from + "/"))) {
-      this.settings.rootFolder = to + root.slice(from.length);
+    if (root && under(root)) {
+      this.settings.rootFolder = shift(root);
       moved = true;
     }
     for (const key of Object.keys(boards)) {
@@ -177,26 +188,12 @@ export default class GanttPlugin extends Plugin {
         boards[key] = { ...b, order, disabled, expanded };
         moved = true;
       }
-      const path = key.startsWith("folder:") ? key.slice(7) : null;
-      if (path == null || (path !== from && !path.startsWith(from + "/"))) continue;
-      boards[`folder:${to}${path.slice(from.length)}`] = boards[key];
-      delete boards[key];
-      moved = true;
     }
+    rekey(boards);
+    rekey(this.settings.icons);
     // automatic-status records (keyed by note path) follow too
     if (moveAutoFired(this.settings.autoStatus.fired, from, to)) moved = true;
-    // folder heading icons ("folder:<path>") follow too
-    const icons = this.settings.icons;
-    for (const key of Object.keys(icons)) {
-      const path = key.startsWith("folder:") ? key.slice(7) : null;
-      if (path == null || (path !== from && !path.startsWith(from + "/"))) continue;
-      icons[`folder:${to}${path.slice(from.length)}`] = icons[key];
-      delete icons[key];
-      moved = true;
-    }
     if (moved) void this.saveData(this.settings);
-    const under = (path: string) => path === from || path.startsWith(from + "/");
-    const shift = (path: string) => (under(path) ? to + path.slice(from.length) : path);
     // the day this computer first saw each task (kept on this computer) follows too, so a rename doesn't start the quiet mark's week again
     const seen = this.app.loadLocalStorage(SEEN_KEY) as Record<string, string> | null;
     if (seen && Object.keys(seen).some(under)) this.app.saveLocalStorage(SEEN_KEY, Object.fromEntries(Object.entries(seen).map(([path, day]) => [shift(path), day])));

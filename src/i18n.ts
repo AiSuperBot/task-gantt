@@ -231,7 +231,6 @@ const STRINGS = {
   reportConfluenceHow: "In the Confluence editor, click where the report goes (inside your macro), press Ctrl+Shift+D, paste and choose Insert.",
   reportCopiedConfluence: "Copied for Confluence. In the editor: Ctrl+Shift+D, paste, Insert.",
   reportSave: (f: string) => `Save to ⁨${f}⁩`,
-  reportSaved: (p: string) => `Report saved to ${p}.`,
   reportLang: "Words", // the choice of the report's words (the interface stays English)
   reportLangEn: "English",
   reportLangHe: "עברית",

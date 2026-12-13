@@ -1,5 +1,5 @@
 // Tests for buildRows, milestone detection, and group span rollup
-import { bodyOf, withBody, isBare, lastStatus, addStatusLine, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, stepSigns, kanbanArchived, kanbanText, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, setCardDone, withoutName, applyStatus, extension, cardDoneOn, cardLabel, seeSteps, stepsSig, sprintNote } from "./model.mjs";
+import { bodyOf, withBody, isBare, lastStatus, addStatusLine, movePaths, buildRows, kanbanLanes, listOf, listWith, newStatus, cardProgress, kanbanStep, stepSigns, kanbanArchived, kanbanText, anchorStart, anchorEnd, subtreePaths, parseStored, combineDateTime, toInstant, inferStatusGroup, statusGroupOf, customFieldIssues, validCustomFields, readCustomValue, customValueText, parseCustomInput, tickLine, withoutName, applyStatus, extension, cardDoneOn, cardLabel, seeSteps, stepsSig, sprintNote } from "./model.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -47,21 +47,16 @@ const byLane = kanbanLanes(...fakeCache(["## To do", "- [ ] a", "## Done", "- [ 
 check("kanbanLanes: a step in the Done lane is done, ticked or not; its tick is kept apart", byLane[1].done === true && byLane[1].cards.every((c) => c.done) && byLane[1].cards[0].ticked === false && byLane[0].cards[0].done === false);
 check("kanbanLanes: without the statuses a tick alone counts, as before", kanbanLanes(...fakeCache(["## Done", "- [ ] b"].join("\n")))[0].cards[0].done === false);
 
-// ticking a card from the panel: that line only, and only while it's the same card
-const board = ["## Doing", "- [ ] a [[x|y]]", "- b", "## Done", "- [x] c\r"].join("\n");
-const cardLine = (text) => kanbanLanes(...fakeCache(text)).flatMap((l) => l.cards).find((c) => c.text === "a [[x|y]]").line;
-check("setCardDone: ticks the box", setCardDone(board, cardLine(board), "a [[x|y]]", true) === board.replace("- [ ] a", "- [x] a"));
-check("setCardDone: a card without a checkbox gets one", setCardDone(board, 2, "b", true) === board.replace("- b", "- [x] b"));
-check("setCardDone: unticks a CRLF line too", setCardDone(board, 4, "c", false) === board.replace("- [x] c", "- [ ] c"));
+// ticking one card line (the steps' moves in steps.ts tick through it)
+check("tickLine: ticks the box", tickLine("- [ ] a [[x|y]]", true) === "- [x] a [[x|y]]");
+check("tickLine: a card without a checkbox gets one; a heading is no card", tickLine("- b", true) === "- [x] b" && tickLine("## Done", true) === null);
+check("tickLine: unticks a CRLF line too", tickLine("- [x] c\r", false) === "- [ ] c\r");
 check("withoutName: drops the name and the separator", withoutName("DB Adapter — כתיבת מתאם", "DB Adapter") === "כתיבת מתאם");
 check("withoutName: no separator, no change", withoutName("DB Adaptery x", "DB Adapter") === "DB Adaptery x");
 check("withoutName: a card that is only the name stays", withoutName("DB Adapter", "DB Adapter") === "DB Adapter");
-check("setCardDone: writes nothing when the line holds another card", setCardDone(board, 2, "a [[x|y]]", true) === null);
 // a tick adds nothing to the card; an untick removes an earlier "✅ date"
-check("setCardDone: a tick adds no text", setCardDone(board, 2, "b", true) === board.replace("- b", "- [x] b"));
-const dated = board.replace("- [x] c\r", "- [x] c ✅ 2026-11-15 ✅ 2026-11-16\r");
-check("setCardDone: an untick removes every ✅ date, keeping CRLF", setCardDone(dated, 4, "c ✅ 2026-11-15 ✅ 2026-11-16", false) === board.replace("- [x] c\r", "- [ ] c\r"));
-check("setCardDone: a tick keeps a ✅ date already there", setCardDone(dated, 4, "c ✅ 2026-11-15 ✅ 2026-11-16", true) === dated);
+check("tickLine: an untick removes every ✅ date, keeping CRLF", tickLine("- [x] c ✅ 2026-11-15 ✅ 2026-11-16\r", false) === "- [ ] c\r");
+check("tickLine: a tick keeps a ✅ date already there", tickLine("- [x] c ✅ 2026-11-15", true) === "- [x] c ✅ 2026-11-15");
 // the day this computer first saw a step ticked
 const C = (text, done) => ({ text, done });
 const base = seeSteps(undefined, [C("a", true), C("b", false)], "2026-11-18", "2026-10-19");
