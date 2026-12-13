@@ -412,7 +412,11 @@ button.ogantt-filter-chip-main {
   padding: 2px 4px 2px 8px;
   border-radius: 12px;
 }
-.ogantt-filter-chip-ico {
+/* an icon beside a label: muted, on the line's middle (each sets its own size) */
+.ogantt-filter-chip-ico,
+.ogantt-datemenu-field-ico,
+.ogantt-preset-item-ico,
+.ogantt-opt-ico {
   display: inline-flex;
   align-items: center;
   color: var(--text-muted);
@@ -463,11 +467,6 @@ button.ogantt-filter-chip-x {
 /* the header field name */
 .ogantt-datemenu-field {
   font-weight: var(--font-semibold, 600);
-}
-.ogantt-datemenu-field-ico {
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-muted);
 }
 .ogantt-datemenu-field-ico svg {
   width: 15px;
@@ -561,11 +560,6 @@ button.ogantt-preset-apply {
   justify-content: flex-start;
   padding: 4px 8px;
 }
-.ogantt-preset-item-ico {
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-muted);
-}
 .ogantt-preset-item-ico svg {
   width: 14px;
   height: 14px;
@@ -649,11 +643,6 @@ button.ogantt-preset-del {
   stroke-width: 3;
 }
 /* option icon (meaning via tooltip) */
-.ogantt-opt-ico {
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-muted);
-}
 .ogantt-opt-ico svg {
   width: 16px;
   height: 16px;
@@ -858,7 +847,9 @@ button.ogantt-legend-chip {
   text-overflow: ellipsis;
 }
 .ogantt-exc-icon,
-.ogantt-exc-icon .svg-icon {
+.ogantt-exc-icon .svg-icon,
+.ogantt-board-cue-icon,
+.ogantt-board-cue-icon .svg-icon {
   display: inline-flex;
   flex: none;
   width: 12px;
@@ -2133,13 +2124,6 @@ button.ogantt-board-cue:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
 }
-.ogantt-board-cue-icon,
-.ogantt-board-cue-icon .svg-icon {
-  display: inline-flex;
-  flex: none;
-  width: 12px;
-  height: 12px;
-}
 .ogantt-board-cue-count {
   flex: none;
   font-variant-numeric: tabular-nums;
@@ -3215,8 +3199,11 @@ button.ogantt-kb-more:hover {
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
 }
-/* a card whose due date was pushed out more than once: said in words, the icon carries the warning colour */
-.ogantt-kcard-ext {
+/* a card's small signs, words with an icon: its due date pushed out more than once (the icon carries the warning colour), done since the
+   last daily scrum (the weekday, or how many cards were checked), and linked to your work */
+.ogantt-kcard-ext,
+.ogantt-kcard-fresh,
+.ogantt-kcard-linked {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -3258,28 +3245,13 @@ button.ogantt-kb-more:hover {
 .ogantt-kcard-fresh {
   flex: none;
 }
-.ogantt-kcard-linked {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
 /* the chip for folded past work stays quiet */
 .ogantt-history-chip {
   opacity: 0.85;
 }
-/* done since the last daily scrum (the weekday it was done, or how many cards were checked) */
-.ogantt-kcard-fresh {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--text-normal);
-}
 .ogantt-kcard-fresh .ogantt-exc-icon,
 .ogantt-pcard-done .ogantt-exc-icon {
   color: var(--text-muted);
-}
-.ogantt-kcard-linked {
-  color: var(--text-normal);
 }
 /* at the end of the name's last line (the next line's end when it doesn't fit) */
 .ogantt-kcard-people {
