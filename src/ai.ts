@@ -474,9 +474,9 @@ async function getTask(b: AiBoard, q: string): Promise<string> {
   if (typeof t === "string") return `Error: ${t}`;
   return JSON.stringify(await taskFacts(b, t));
 }
-export async function taskFacts(b: AiBoard, t: Task) {
+export async function taskFacts(b: AiBoard, t: Task, note = true) {
   const name = (p?: string) => b.tasks.find((x) => x.path === p)?.name;
-  const body = bodyOf(await b.read(t.path)).trim();
+  const body = note ? bodyOf(await b.read(t.path)).trim() : "";
   const modified = b.modifiedDay?.(t.path);
   return {
     path: t.path, status_group: statusGroupOf(b.statuses,t.status) ?? "active", completed: t.completed,
@@ -624,8 +624,10 @@ const fmt = (v: unknown) => (Array.isArray(v) ? v.join(", ") || "none" : v == nu
 
 export async function boardData(b: AiBoard) {
   const tasks = [];
+  // finished and cancelled work keeps its fields but not its note's text: what is quoted from the facts is open work, and a quarter's closed
+  // tasks would otherwise fill the file and every prompt it goes into (their paths are there to open)
   for (const task of [...b.tasks].filter(t => !isSprint(t)).sort((a,c) => a.path < c.path ? -1 : a.path > c.path ? 1 : 0)) {
-    tasks.push(await taskFacts(b, task));
+    tasks.push(await taskFacts(b, task, !["completed", "cancelled"].includes(statusGroupOf(b.statuses, task.status) ?? "")));
   }
   const thursday = b.today + 3 - ((weekday(b.today) + 6) % 7);
   const year = dayToStr(thursday).slice(0, 4);

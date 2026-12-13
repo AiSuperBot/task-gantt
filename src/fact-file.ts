@@ -12,7 +12,8 @@ export async function saveFacts(vault: Vault, path: string, text: string): Promi
   if (await adapter.exists(path)) {
     const previous = await adapter.read(path);
     if (previous === text) return;
-    if (JSON.parse(previous).kind !== "task-gantt/board-facts") throw Error("The chosen file contains other data.");
+    // an empty file is taken as ours (a write cut short); anything else that isn't our facts is left alone
+    if (previous.trim() && JSON.parse(previous).kind !== "task-gantt/board-facts") throw Error("The chosen file contains other data.");
   }
   let parent = "";
   for (const part of path.split("/").slice(0, -1)) {

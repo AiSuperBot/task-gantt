@@ -64,6 +64,11 @@ assert.deepEqual(["planned", "onTime", "late", "carried", "dropped", "open", "ad
 assert.equal(report.summary.find(r => r.person === "רון").planned, 1);
 assert.equal(Math.round(report.total.percent), 43, "three on time out of seven completed or carried, rounded");
 assert.equal(compare(null, [], options).total.percent, null, "the denominator is empty");
+{
+  // open work past its date isn't done by it: it counts against the percentage, as Insights counts it
+  const late = compareSets(base, current.map(t => (t.name === base[6].name ? { ...t, end: "2026-12-12" } : t)));
+  assert.equal(late.total.percent, 38, "three on time out of eight due by today, the open one past its date included");
+}
 const after = compare(snapshotOf(base), current, { ...options, today: dayIndex("2027-01-05") });
 assert.equal(after.rows.find(r => r.name === base[6].name).outcome, "carried", "open after the period closes");
 

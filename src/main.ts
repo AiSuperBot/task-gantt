@@ -107,22 +107,26 @@ export default class GanttPlugin extends Plugin {
     });
 
     // debounce local edits into a push (scope and diffing are handled by the sync engine)
+    // (the board facts only for a note of the board they describe)
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
-        if (file.extension === "md") { schedulePush(this); this.scheduleFacts(); }
+        if (file.extension !== "md") return;
+        schedulePush(this);
+        if (this.lastBoard()?.covers(file.path)) this.scheduleFacts();
       })
     );
     // renames re-key the sync state; a folder rename carries its boards' view setup along, and collapsed parent tasks follow on closed boards too
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
-        if (file instanceof TFile || file instanceof TFolder) this.scheduleFacts();
+        const board = this.lastBoard();
+        if (board?.covers(file.path) || board?.covers(oldPath)) this.scheduleFacts();
         if (file instanceof TFile) migrateRenamedPath(this, oldPath, file.path);
         if (file instanceof TFile || file instanceof TFolder) this.moveBoards(oldPath, file.path);
       })
     );
     // deletions schedule the orphan cleanup
     this.registerEvent(
-      this.app.vault.on("delete", () => { schedulePush(this); this.scheduleFacts(); })
+      this.app.vault.on("delete", (file) => { schedulePush(this); if (this.lastBoard()?.covers(file.path)) this.scheduleFacts(); })
     );
 
     // notification scheduler: every minute, send triggers that arrived since the last check.
@@ -359,6 +363,7 @@ export default class GanttPlugin extends Plugin {
   private factsTimer?: number;
   private factsBusy = false;
   private factsRevision = 0;
+  private factsWarned = new Set<string>(); // facts files whose failure was said already
   private disposed = false;
   scheduleFacts(): void {
     this.factsRevision++;
@@ -372,10 +377,15 @@ export default class GanttPlugin extends Plugin {
     if (!view || !validFactsPath(path)) return;
     this.factsBusy = true;
     try {
-      await view.fresh();
+      if (!(await view.fresh())) return; // not loaded yet: it would write an empty board (its load asks again)
       const text = factsText(await boardData({...view.aiBoard(),hebrew:true}));
       if (!this.disposed && rev === this.factsRevision && view === this.lastBoard()) await saveFacts(this.app.vault,path,text);
-    } catch (error) { console.error("Task Gantt: could not save board facts", error); new Notice("Task Gantt could not write the board facts file."); }
+    } catch (error) {
+      console.error("Task Gantt: could not save board facts", error);
+      // said once per file: the facts are written again after every change, and a notice each time would follow every pause in typing
+      if (!this.factsWarned.has(path)) new Notice("Task Gantt could not write the board facts file.");
+      this.factsWarned.add(path);
+    }
     finally { this.factsBusy = false; if (!this.disposed && rev !== this.factsRevision) this.scheduleFacts(); }
   }
 

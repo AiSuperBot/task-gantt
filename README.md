@@ -275,7 +275,7 @@ Enter the reason in the detail panel or the editable **Deviation** table column;
 
 ### Local facts for a team lead
 
-With the [team lead tools](#team-lead-tools-this-computer-only) on, set **Board facts file** (with the plan assistant's settings) to a vault-relative JSON path such as `.task-gantt/board.json` and open the team board. Nothing is written where the team lead tools are off. The file describes the last open board, its ten upcoming workdays, sprint, people, projects and status groups, followed by one record per task. A record includes links, the first 1,200 characters of its body, the workdays since modification, completion and the reason for delay. Changes settle for three seconds before writing. Equal data keeps the existing file. Choose a path outside any shared room.
+With the [team lead tools](#team-lead-tools-this-computer-only) on, set **Board facts file** (with the plan assistant's settings) to a vault-relative JSON path such as `.task-gantt/board.json` and open the team board. Nothing is written where the team lead tools are off. The file describes the last open board, its ten upcoming workdays, sprint, people, projects and status groups, followed by one record per task. A record includes links, the first 1,200 characters of an open task's body (finished and cancelled tasks keep their fields, not their text), the workdays since modification, completion and the reason for delay. Changes under the board settle for three seconds before writing. Equal data keeps the existing file. Choose a path outside any shared room.
 
 ### Export a work plan
 

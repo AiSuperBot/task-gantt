@@ -91,6 +91,11 @@ check("a problem still there isn't new", !kinds["Hotfix login"]);
 check("added", kinds["Audit checklist"]?.kind === "added");
 check("a task moved to another folder is the same task", !kinds["Moved folder"] && !ch.dropped.some((d) => d.name === "Moved folder"));
 check("dropped: cancelled, and gone from the board", ch.dropped.map((d) => `${d.name}:${d.cancelled}`).sort().join() === "Gone task:false,Old export:true");
+{
+  // the task is still on the board, but as the parent of the subtasks that are its cards now: not dropped
+  const split = diffShots(before, now, cal, new Set(["Team/Ops/Gone task.md"]));
+  check("dropped: a task split into subtasks (still on the board) isn't", split.dropped.map((d) => d.name).join() === "Old export");
+}
 check("order: problems, solved, moved, added", ch.list.map((c) => c.kind).join() === "problem,problem,problem,solved,moved,added");
 check("an earlier date is a negative shift", diffShots({ day: "2026-11-26", tasks: [t("X", { end: "2026-12-07" })] }, { day: "2026-12-03", tasks: [t("X", { end: "2026-11-30" })] }, cal).list[0].shift === -5);
 

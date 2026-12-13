@@ -117,7 +117,7 @@ const shift = (from: string, to: string, cal: WorkCalendar) => {
 
 // what changed between two reports. Tasks are paired as plan vs actual pairs them (path, then name in its project, then a unique name),
 // so a task moved to another folder is the same task; a renamed and moved one reads as dropped plus added
-export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar): Changes {
+export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar, live?: Set<string>): Changes {
   const pairs = pairUp(before.tasks, now.tasks);
   const was = new Map([...pairs].map(([a, b]) => [b, a] as const));
   const done: string[] = [];
@@ -142,8 +142,10 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
     else if ("from" in move) by.moved.push({ path: t.path, kind: "moved", ...move });
     else if (!p) by.added.push({ path: t.path, kind: "added" });
   }
+  // `live`: the board's tasks now. One that is no card any more but still there (split into subtasks, which are the cards now) wasn't dropped
   const dropped = before.tasks.filter((p) => open(p.group)).flatMap((p) => {
     const t = pairs.get(p);
+    if (!t && live?.has(p.path)) return [];
     return !t || t.group === "cancelled" ? [{ name: p.name, people: p.people, cancelled: !!t }] : [];
   });
   return {

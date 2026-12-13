@@ -72,7 +72,7 @@ interface ActualRow {
   plannedEnd?:string; actualEnd?:string; outcome:Outcome; slip:number|null; reason?:string; flags:string[];
   extensions?:number; // how many times its due date was pushed out once under way
 }
-interface Summary extends Record<Outcome,number> { person:string; planned:number; percent:number|null }
+interface Summary extends Record<Outcome,number> { person:string; planned:number; pastDue:number; percent:number|null }
 export interface ActualReport {
   rows:ActualRow[]; summary:Summary[]; total:Summary; snapshot:Snapshot|null; snapshotPath?:string; period:PlanPeriod; board:string; flags:string[];
 }
@@ -109,9 +109,11 @@ export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:Pla
     const p=mapped.get(t)!; rows.push({path:t.path,name:p.name,project:p.project,assignees:p.assignees,current:t,
       actualEnd:t.completed ?? p.end,outcome:"added",slip:null,reason:t.deviation,flags:[],extensions:t.extensions});
   }
-  const empty=(person:string):Summary=>({person,planned:0,onTime:0,late:0,carried:0,dropped:0,open:0,added:0,percent:null});
+  const empty=(person:string):Summary=>({person,planned:0,onTime:0,late:0,carried:0,dropped:0,open:0,added:0,pastDue:0,percent:null});
   const persons=new Map<string,Summary>(),total=empty("סה״כ");
-  function count(s:Summary,r:ActualRow){s[r.outcome]++;if(r.planned)s.planned++;}
+  // open work past its date (the planned one, or the current) is due and not done by it, as Insights counts it, so both say the same %
+  const today=dayToStr(opts.today);
+  function count(s:Summary,r:ActualRow){s[r.outcome]++;if(r.planned)s.planned++;if(r.outcome==="open" && [r.plannedEnd,r.actualEnd].some(d=>!!d && d<today))s.pastDue++;}
   for(const r of rows){
     count(total,r);
     for(const person of new Set(r.assignees.length?r.assignees.map(linkLabel):["ללא אחראי"])){
@@ -119,7 +121,7 @@ export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:Pla
     }
   }
   const summary=[...persons.values()].sort((a,b)=>a.person.localeCompare(b.person,"he"));
-  for(const s of [...summary,total]){const d=s.onTime+s.late+s.carried;s.percent=d ? Math.round(100*s.onTime/d) : null;}
+  for(const s of [...summary,total]){const d=s.onTime+s.late+s.carried+s.pastDue;s.percent=d ? Math.round(100*s.onTime/d) : null;}
   return {period,board:opts.board??snapshot?.board??"",snapshot,snapshotPath:opts.snapshotPath,rows,summary,total,flags:snapshot?[]:["no snapshot"]};
 }
 export function buildActualPlan(r:ActualReport,settings:Settings,today:number) {
@@ -138,7 +140,7 @@ export const baselineCaption=(r:ActualReport)=>r.snapshot ? "תוכנית מיו
 const extendedHe=(n?:number)=>!n ? "" : n===1 ? "הוארך פעם אחת" : n===2 ? "הוארך פעמיים" : `הוארך ${n} פעמים`;
 export function reportTables(r:ActualReport){
   const keys: (keyof Summary)[]=["person","planned","onTime","late","carried","dropped",...(r.total.open?["open" as const]:[]),...(r.snapshot?["added" as const]:[]),"percent"];
-  const labels:Record<keyof Summary,string>={person:"אחראי",planned:"תוכנן",...outcomes,percent:"אחוז בזמן"};
+  const labels:Record<keyof Summary,string>={person:"אחראי",planned:"תוכנן",...outcomes,pastDue:"עבר מועדו",percent:"אחוז בזמן"};
   const summary=[keys.map(k=>labels[k]),...[...r.summary,r.total].map(s=>keys.map(k=>k==="percent" ? s.percent===null?"—":s.percent+"%" : String(s[k])))];
   const exceptions=r.rows.filter(x=>x.outcome==="late"||x.outcome==="carried"||x.outcome==="dropped"||x.outcome==="added"||(x.outcome==="open" && !!x.slip));
   const who=(x:ActualRow)=>x.assignees.map(linkLabel).join(", ")||"ללא אחראי";

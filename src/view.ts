@@ -442,7 +442,7 @@ export class GanttView extends ItemView {
     // the folder arrives through setState right after onOpen, so the first render is left to it (done here only if it never comes)
     window.setTimeout(() => { if (this.boardKey === null) void this.refresh(); }, 0);
     // redraw only for changes under this board's folder
-    const inScope = (path: string) => !this.folder || path === this.folder || path.startsWith(this.folder + "/");
+    const inScope = (path: string) => this.covers(path);
     this.registerEvent(this.app.metadataCache.on("changed", (file) => { if (inScope(file.path)) this.scheduleRefresh(); }));
     // redraw once when startup indexing finishes, so a half-indexed board doesn't stick
     let indexed = false;
@@ -665,7 +665,10 @@ export class GanttView extends ItemView {
       this.rerender();
     }
     // automatic status is requested when a board opens (not on every reload)
-    if (opened) this.plugin.requestAutoStatus();
+    if (opened) {
+      this.plugin.requestAutoStatus();
+      this.plugin.scheduleFacts(); // (a facts write that came before the load waited for it)
+    }
     // bring an open detail panel up to date: rebuilt only when what it shows changed (not for another note's change, nor the reload after the
     // panel's own edit), and left alone while a field is being edited. Closed when its task is gone
     const path = this.selectedPath;
@@ -1390,7 +1393,7 @@ export class GanttView extends ItemView {
     const w = reportWords(lang);
     const { statuses, dateFormat, autoStatus } = this.plugin.settings;
     const today = this.today();
-    const date = (d: string | number) => formatDate(typeof d === "number" ? dayToStr(d) : d, dateFormat, undefined, lang === "he" ? "he" : undefined);
+    const date = (d: string | number) => formatDate(typeof d === "number" ? dayToStr(d) : d, dateFormat, undefined, lang); // the report's language, whatever Obsidian's
     const asks = (t: Task) => this.exceptionsOf(t).filter((e) => ATTENTION.includes(e));
     const rank = (t: Task) => {
       const e = asks(t)[0];
@@ -1403,7 +1406,8 @@ export class GanttView extends ItemView {
     const sec = reportSections(tasks, statuses, notStarted, (t) => asks(t).length > 0, from, to);
     // what changed since the last report sent before today, measured against what that report saw
     const before = changes ? lastShot(this.shots(), dayToStr(today)) : undefined;
-    const diff = before && diffShots(before, shot, scheduleOptions(this.plugin.settings).cal);
+    const live = new Set(this.tasks.filter((t) => !this.disabled.has(t.path)).map((t) => t.path));
+    const diff = before && diffShots(before, shot, scheduleOptions(this.plugin.settings).cal, live);
     // names are isolated, so a line starting with a Hebrew name keeps the report's direction
     const who = (t: Task) => t.assignees.map((a) => isolate(linkLabel(a))).join(", ");
     const item = (t: Task, detail = "") => `${isolate(t.name)}${t.assignees.length ? ` — ${who(t)}` : ""}${detail ? ` · ${detail}` : ""}`;
@@ -1840,15 +1844,23 @@ export class GanttView extends ItemView {
   }
 
   // What the assistant reads and writes is what the notes say now. A tab that isn't on screen skips its reloads (refresh), so its
-  // tasks and warnings may be old: they are brought up to date here, without drawing (the tab still redraws once it shows)
-  async fresh(): Promise<void> {
-    if (!this.stale) return;
+  // tasks and warnings may be old: they are brought up to date here, without drawing (the tab still redraws once it shows). False while
+  // the board hasn't loaded at all yet (it would say the board is empty)
+  async fresh(): Promise<boolean> {
+    if (this.boardKey === null) return false;
+    if (!this.stale) return true;
     this.tasks = collectTasks(this.app, this.plugin.settings, this.folder);
     await this.readCardSteps();
     await this.readNotes();
     this.markSeen();
     this.ints = interruptions(this.tasks, this.plugin.settings.statuses, this.today());
     this.conflicts = this.lateTasks();
+    return true;
+  }
+
+  // whether a path is this board's: its folder or under it (the whole vault without one)
+  covers(path: string): boolean {
+    return !this.folder || path === this.folder || path.startsWith(this.folder + "/");
   }
 
   // apply a proposal the user approved: the tasks' own edits, then the cascade from the moved ones, all as one undoable step. Nothing
@@ -3312,11 +3324,15 @@ export class GanttView extends ItemView {
   // replay moves in order (files and folders alike). When a note to move is gone or its name is taken, the moves made are put back and
   // false comes back: the entry's files would otherwise be written under names that belong to other notes now
   private async replayMoves(moves: Move[]): Promise<boolean> {
+    // all checked before the first one, so nothing is left half done (an op's moves never chain); and each again on the way, as another
+    // computer may take a name meanwhile
+    const free = (m: Move) => !!this.app.vault.getAbstractFileByPath(m.from) && !this.app.vault.getAbstractFileByPath(m.to);
+    if (!moves.every(free)) return false;
     const done: Move[] = [];
     for (const m of moves) {
       const f = this.app.vault.getAbstractFileByPath(m.from);
-      if (!f || this.app.vault.getAbstractFileByPath(m.to)) {
-        await this.replayMoves(done.reverse().map((d) => ({ from: d.to, to: d.from })));
+      if (!f || !free(m)) {
+        if (!(await this.replayMoves(done.reverse().map((d) => ({ from: d.to, to: d.from }))))) console.error("Task Gantt: these moves could not be put back", done);
         return false;
       }
       await this.app.fileManager.renameFile(f, m.to);
@@ -3385,7 +3401,13 @@ export class GanttView extends ItemView {
         }
         // undo re-creates only what was deleted, redo only what was created
         await this.restore(entry.files, redo ? entry.created : entry.deleted, now);
-        if (redo) await this.replayMoves(entry.moves);
+        if (redo && !(await this.replayMoves(entry.moves))) {
+          // a name was taken while writing: the contents go back as they were, and the entry stays
+          await this.restore(now, [...entry.files].filter(([p, c]) => c === null && now.get(p) != null).map(([p]) => p), entry.files);
+          blocked = true;
+          stack.push(entry);
+          return;
+        }
         this.pushHistory(redo ? this.undoStack : this.redoStack, { ...entry, files: now, expect: entry.expect && entry.files });
       });
     } finally {
@@ -3416,6 +3438,11 @@ export class GanttView extends ItemView {
   private repointHistory(from: string, to: string): void {
     const one = (p: string) => movePaths([p], from, to)[0];
     const keys = <V>(m: Map<string, V>) => new Map([...m].map(([p, v]) => [one(p), v] as const));
+    // an entry two of whose notes would now have one name (a note renamed onto a name the entry also holds) can't be put back: it goes
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (let i = stack.length - 1; i >= 0; i--) if (keys(stack[i].files).size < stack[i].files.size) stack.splice(i, 1);
+    }
+    this.updateUndoButton();
     for (const e of [...this.undoStack, ...this.redoStack]) {
       e.files = keys(e.files);
       if (e.expect) e.expect = keys(e.expect);
@@ -3427,10 +3454,9 @@ export class GanttView extends ItemView {
     }
   }
 
-  // whether a rename is one of our own recorded moves (so a late event isn't recorded twice)
+  // whether a rename is one of our own recorded moves, in any entry (a late event re-pointing the history would turn its move into a no-op)
   private isOwnMove(oldPath: string, newPath: string): boolean {
-    const tops = [this.undoStack[this.undoStack.length - 1], this.redoStack[this.redoStack.length - 1]];
-    return tops.some((e) => e?.moves.some((m) =>
+    return [...this.undoStack, ...this.redoStack].some((e) => e.moves.some((m) =>
       movesUnder(m, { from: oldPath, to: newPath }) || movesUnder({ from: m.to, to: m.from }, { from: oldPath, to: newPath })));
   }
 
