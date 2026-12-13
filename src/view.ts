@@ -6305,9 +6305,10 @@ export class GanttView extends ItemView {
     const screenFont = this.fontFamily;
     this.fontFamily = EXPORT_FONT;
     this.bare = true;
-    // the export covers the tasks' range only (not the days added by scrolling)
-    const shown = this.range;
+    // the export covers the tasks' range only (not the days added by scrolling), and shows no selection (the task open in the details)
+    const shown = this.range, selected = this.selectedPath;
     this.range = this.baseRange;
+    this.selectedPath = null;
     try {
       const PAD = 16;
       const TITLE_H = 34;
@@ -6412,6 +6413,7 @@ export class GanttView extends ItemView {
       this.fontFamily = screenFont;
       this.bare = false;
       this.range = shown;
+      this.selectedPath = selected;
     }
   }
 
