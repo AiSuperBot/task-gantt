@@ -2,7 +2,7 @@ import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, nor
 import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab, folderPath, isLead } from "./settings";
 import { GanttView, SEEN_KEY, SHOTS_KEY } from "./view";
 import { moveShots, readShots } from "./report";
-import { VIEW_TYPE_GANTT, GanttViewState } from "./types";
+import { VIEW_TYPE_GANTT, GanttViewState, STATUS_GROUPS } from "./types";
 import { t } from "./i18n";
 import { collectTasks, inferStatusGroup, movePaths } from "./model";
 import { keepAutoFired, migrateAutoFired, migrateWeekend, moveAutoFired } from "./schedule";
@@ -291,9 +291,10 @@ export default class GanttPlugin extends Plugin {
     this.settings.keys = Object.assign({}, DEFAULT_SETTINGS.keys, this.settings.keys);
     // statuses are mutated in place by the settings tab, so always clone (an unsaved install would
     // otherwise share the DEFAULT array); pre-2.9.0 data has no group, so infer one from id + label
+    // (and a group that isn't one of the four, from a damaged settings file, is inferred the same way)
     this.settings.statuses = (this.settings.statuses ?? []).map((s) => ({
       ...s,
-      group: s.group ?? inferStatusGroup(s.id ?? "", s.label ?? ""),
+      group: STATUS_GROUPS.includes(s.group) ? s.group : inferStatusGroup(s.id ?? "", s.label ?? ""),
     }));
     // clone so we don't mutate the shared DEFAULT containers
     this.settings.tagColors = (this.settings.tagColors ?? []).map((c) => ({ ...c }));

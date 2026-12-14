@@ -73,6 +73,11 @@ assert.equal(compare(null, [], options).total.percent, null, "the denominator is
   const saved = compare(snapshotOf([step]), [{ ...step, status: "done", completed: "2026-12-09" }], options);
   assert.deepEqual([saved.rows[0]?.outcome, saved.total.planned], ["onTime", 1], "a saved plan's task with a step tagged for the sprint is planned work");
   assert.equal(JSON.parse(JSON.stringify(planTask(step, statuses))).sprint, false, "the plan writes false, not nothing");
+  // a plan saved before plans said so (no sprint field): the board's reading of the same task decides
+  const old = snapshotOf([step]);
+  for (const t of old.tasks) delete t.sprint;
+  const olden = compare(old, [{ ...step, status: "done", completed: "2026-12-09" }], options);
+  assert.deepEqual([olden.rows[0]?.outcome, olden.total.planned], ["onTime", 1], "an older saved plan's task is read as the board reads it now");
 }
 {
   // open work past its date isn't done by it: it counts against the percentage, as Insights counts it

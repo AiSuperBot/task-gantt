@@ -80,12 +80,14 @@ export interface ActualReport {
 }
 // routine and unavailable work isn't planned work, nor is a sprint note (by what the board read: a step tagged #sprint/12 leaves a Kanban task a task)
 const ignored = (tags:string[]) => tags.some(t => /^(?:routine|שוטף|unavailable|אי-זמינות)(?:\/|$)/iu.test(t));
-const sprintPlan = (t:PlanTask) => (t.sprint ?? t.tags.some(sprintTag)) === true;
 const inPeriod = (task:PlanTask, p:PlanPeriod) => !!(task.start || task.end) && (task.start ?? task.end!) <= p.end && (task.end ?? task.start!) >= p.start;
 
 export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:PlanPeriod;today:number;settings:Settings;board?:string;snapshotPath?:string}): ActualReport {
   const period=snapshot?.period ?? opts.period, cal={off:opts.settings.nonWorkingDays};
   const current=tasks.filter(t => !ignored(t.tags) && !isSprint(t));
+  // a saved plan's sprint note: as the plan says, else (a plan saved before it said) as the board reads the same task now, else by its tags
+  const live=new Map(tasks.map(t=>[t.path,t] as const));
+  const sprintPlan=(t:PlanTask)=>(t.sprint ?? (live.has(t.path) ? isSprint(live.get(t.path)!) : t.tags.some(sprintTag)))===true;
   const mapped=new Map(current.map(t => [t,planTask(t,opts.settings.statuses)]));
   const visible=current.filter(t=> inPeriod(mapped.get(t)!,period) && mapped.get(t)!.statusGroup!=="cancelled");
   const plans=snapshot ? snapshot.tasks.filter(t=>!ignored(t.tags) && !sprintPlan(t)) : visible.map(t=>mapped.get(t)!);

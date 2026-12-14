@@ -544,6 +544,7 @@ export class GanttSettingTab extends PluginSettingTab {
     setting.addDropdown((d) => {
       if (!cur) d.addOption("", "—"); // no matching status yet
       for (const st of s.statuses.filter((x) => x.group === group)) d.addOption(st.id, st.label);
+      d.selectEl.addClass("ogantt-autostatus-target"); // (an id rename finds its options by this)
       d.setValue(cur ?? "").onChange((v) => {
         s.autoStatus[which] = v;
         this.save();
@@ -741,8 +742,10 @@ export class GanttSettingTab extends PluginSettingTab {
           renameStatusInFilters(this.plugin.settings, was, id);
           this.plugin.renameStatusInTabs(was, id);
           this.save();
-          // the choices on this page that hold ids as their values (automatic status) follow in place: a redraw would drop the focus being moved on
-          for (const el of Array.from(this.containerEl.querySelectorAll<HTMLOptionElement | HTMLInputElement>(`option[value="${CSS.escape(was)}"], input[type="checkbox"][value="${CSS.escape(was)}"]`))) el.value = id;
+          // the automatic-status choices hold ids as their values: they follow in place (a redraw would drop the focus being moved on). Only
+          // theirs: a group dropdown's values are group names, which an id can equal ("cancelled")
+          const old = CSS.escape(was);
+          for (const el of Array.from(this.containerEl.querySelectorAll<HTMLOptionElement | HTMLInputElement>(`select.ogantt-autostatus-target option[value="${old}"], .ogantt-setting-checks input[type="checkbox"][value="${old}"]`))) el.value = id;
           // the notes holding it follow, under every board's folder (left behind, finished work would read as open)
           const n = await renameStatusInNotes(this.app, this.plugin.boardFolders(), this.plugin.settings.keys.status, was, id);
           if (n) new Notice(tr().statusIdRenamed(n));
