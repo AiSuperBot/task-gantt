@@ -69,6 +69,10 @@ assert.equal(compare(null, [], options).total.percent, null, "the denominator is
   const step = task("מתאם", { kind: "kanban", tags: ["sprint/12"], sprint: false });
   assert.ok(compare(null, [step], options).rows.some(r => r.name === "מתאם"), "a task with a step tagged for the sprint is compared");
   assert.ok(!compare(null, [task("ספרינט 12", { tags: ["sprint/12"], sprint: true })], options).rows.length, "the sprint note itself isn't");
+  // in a saved plan too: the plan keeps the board's reading (false), not the tags
+  const saved = compare(snapshotOf([step]), [{ ...step, status: "done", completed: "2026-12-09" }], options);
+  assert.deepEqual([saved.rows[0]?.outcome, saved.total.planned], ["onTime", 1], "a saved plan's task with a step tagged for the sprint is planned work");
+  assert.equal(JSON.parse(JSON.stringify(planTask(step, statuses))).sprint, false, "the plan writes false, not nothing");
 }
 {
   // open work past its date isn't done by it: it counts against the percentage, as Insights counts it

@@ -90,10 +90,13 @@ export function parseCustomInput(input: string, type: CustomFieldType, was?: str
   }
   if (type === "text" && was) {
     const parts = v.split(",").map((x) => x.trim());
+    // the held items with commas, the longest first ("Acme, Inc., Europe" before "Acme, Inc."), each taken once
+    const left = was.filter((x) => x.includes(",")).sort((a, b) => b.split(",").length - a.split(",").length);
     const list: string[] = [];
     for (let i = 0; i < parts.length; i++) {
-      const whole = was.find((item) => item.includes(",") && parts.slice(i, i + item.split(",").length).join(", ") === item.split(",").map((x) => x.trim()).join(", "));
-      if (whole) {
+      const at = left.findIndex((item) => parts.slice(i, i + item.split(",").length).join(", ") === item.split(",").map((x) => x.trim()).join(", "));
+      if (at >= 0) {
+        const [whole] = left.splice(at, 1);
         list.push(whole);
         i += whole.split(",").length - 1;
       } else if (parts[i]) list.push(parts[i]);
@@ -1131,6 +1134,7 @@ export async function addDependency(
 }
 
 // remove a dependency
-export function removeDependency(app: App, settings: GanttSettings, successorPath: string, predPath: string): Promise<void> {
-  return removeLinkTo(app, successorPath, settings.keys.after, predPath, stripDepType);
+export async function removeDependency(app: App, settings: GanttSettings, successorPath: string, predPath: string): Promise<void> {
+  if (!(app.vault.getAbstractFileByPath(successorPath) instanceof TFile)) return; // gone meanwhile: so is its dependency
+  await removeLinkTo(app, successorPath, settings.keys.after, predPath, stripDepType);
 }

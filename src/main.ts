@@ -276,10 +276,11 @@ export default class GanttPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT)) void leaf.loadIfDeferred().then(() => { if (leaf.view instanceof GanttView) leaf.view.renameStatusFilter(from, to); });
   }
 
-  // every folder a board is kept for: the default one, those with a saved setup and those open in a tab ("" is the whole vault)
+  // every folder a board is kept for: the default one, those with a saved setup and those open in a tab ("" is the whole vault: only as the
+  // default folder or an open tab, not from a setup some whole-vault board left behind, so a status rename doesn't reach every note for it)
   boardFolders(): string[] {
     const open = this.app.workspace.getLeavesOfType(VIEW_TYPE_GANTT).map((l) => l.getViewState().state?.folder);
-    const saved = Object.keys(this.settings.boards).filter((k) => k.startsWith("folder:")).map((k) => k.slice(7));
+    const saved = Object.keys(this.settings.boards).filter((k) => k.startsWith("folder:") && folderPath(k.slice(7))).map((k) => k.slice(7));
     return [...new Set([this.settings.rootFolder ?? "", ...saved, ...open].filter((f): f is string => typeof f === "string").map(folderPath))];
   }
 

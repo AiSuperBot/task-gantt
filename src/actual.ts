@@ -21,7 +21,7 @@ export function planTask(task: Task, statuses: StatusDef[]): PlanTask {
     path: task.path, name: task.name, project: task.groups[0] ?? "", assignees: [...task.assignees],
     status: statuses.find(s => s.id === task.status)?.label ?? task.status ?? "",
     statusGroup: statusGroupOf(statuses, task.status) ?? "active",
-    start: anchorStart(task), end: anchorEnd(task), milestone: !!task.milestone, tags: [...task.tags], sprint: isSprint(task) || undefined,
+    start: anchorStart(task), end: anchorEnd(task), milestone: !!task.milestone, tags: [...task.tags], sprint: isSprint(task), // kept as read: false too, or the tags would decide again
   };
 }
 export function withTaskLines<T>(header: object, tasks: T[]): string {
@@ -134,7 +134,7 @@ export function buildActualPlan(r:ActualReport,settings:Settings,today:number) {
     const p=row.planned ?? planTask(row.current!,settings.statuses);
     marks.set(p.path,row.outcome);
     return {path:p.path,name:p.name,groups:[p.project],assignees:p.assignees,start:p.start,end:p.end,milestone:p.milestone,
-      tags:p.tags,kind:"note",deps:[],custom:{}} satisfies Task;
+      tags:p.tags,sprint:false,kind:"note",deps:[],custom:{}} satisfies Task; // (its rows never hold a sprint note)
   });
   return buildWorkPlan({tasks,settings,period:r.period,board:r.board,today,marks});
 }

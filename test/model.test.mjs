@@ -327,6 +327,7 @@ check("statusGroupOf: an unknown id is undefined", statusGroupOf(statusDefs, "gh
   check("cf input: a number that doesn't parse isn't written (null)", parseCustomInput("x", "number") === null);
   check("cf input: text that was a list goes back to a list", JSON.stringify(parseCustomInput("a, b ,", "text", ["a"])) === JSON.stringify(["a", "b"]));
   check("cf input: an item that held a comma stays whole, a new one is added", JSON.stringify(parseCustomInput("Acme, Inc., Globex, Initech", "text", ["Acme, Inc.", "Globex"])) === JSON.stringify(["Acme, Inc.", "Globex", "Initech"]));
+  check("cf input: overlapping items stay as they were, the longest first, each once", JSON.stringify(parseCustomInput("a, b, a, b, c, d", "text", ["a, b", "a, b, c"])) === JSON.stringify(["a, b", "a, b, c", "d"]) && JSON.stringify(parseCustomInput("Acme, Inc., Acme, Inc., x", "text", ["Acme, Inc.", "Acme", "Inc."])) === JSON.stringify(["Acme, Inc.", "Acme", "Inc.", "x"]));
   check("cf input: text that was a single value stays as is", parseCustomInput("a, b", "text") === "a, b");
 }
 

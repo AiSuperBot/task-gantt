@@ -24,6 +24,7 @@ export class AiView extends ItemView {
   private chat: Msg[] = []; // the conversation sent with each question (the system prompt is added fresh every time)
   private replies: Component | null = null; // owns this chat's rendered answers: New chat unloads them (the view would keep them all)
   private proposals = new WeakSet<Msg>(); // the lookup answers that carry a proposal card
+  private calls = 0; // ids given to calls a server sent without one
   private busy = false;
   private log!: HTMLElement;
   private input!: HTMLTextAreaElement;
@@ -134,8 +135,10 @@ export class AiView extends ItemView {
           this.chat.length = mark;
           return this.note(tr().aiNoAnswer);
         }
-        for (const [k, call] of reply.tool_calls.entries()) {
-          call.id ??= `call_${round}_${k}`; // some servers leave ids out; the answer must name the call it answers
+        for (const call of reply.tool_calls) {
+          // some servers leave ids out; the answer must name the call it answers, and no other call in the chat may share it (a kept
+          // proposal's call stays in the chat across questions)
+          call.id ??= `call_${++this.calls}`;
           // every call gets its answer, an error included: a call left unanswered makes a server refuse the rest of the chat
           const out = await runTool(call.function.name, call.function.arguments, b).catch((e: unknown) => ({ content: `Error: ${e instanceof Error ? e.message : String(e)}`, proposal: undefined }));
           const answer: Msg = { role: "tool", tool_call_id: call.id, content: out.content };

@@ -104,20 +104,27 @@ let renaming: Promise<unknown> = Promise.resolve();
 export function renameStatusInNotes(app: App, roots: string[], key: string, from: string, to: string): Promise<number> {
   const run = renaming.then(async () => {
     const rooms = (app as unknown as { plugins?: { plugins?: Record<string, { canWrite?: (path: string) => boolean | null }> } }).plugins?.plugins?.["vault-rooms"];
-    let n = 0;
+    let n = 0, skipped = 0;
     for (const file of app.vault.getMarkdownFiles()) {
       if (!roots.some((root) => !root || file.path.startsWith(root + "/"))) continue;
       // what the last rename wrote, or the parse, may be the newer of the two (the write below checks the note itself)
       if (written.get(file.path) !== from && app.metadataCache.getFileCache(file)?.frontmatter?.[key] !== from) continue;
       if (rooms?.canWrite?.(file.path) === false) continue;
-      await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-        if (fm[key] === from) {
-          fm[key] = to;
-          written.set(file.path, to);
-          n++;
-        }
-      });
+      // one note that can't be written (deleted by sync meanwhile, say) doesn't stop the rest; the notice names how many were left
+      try {
+        await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+          if (fm[key] === from) {
+            fm[key] = to;
+            written.set(file.path, to);
+            n++;
+          }
+        });
+      } catch (e) {
+        console.error(`Task Gantt: ${file.path} kept the status "${from}"`, e);
+        skipped++;
+      }
     }
+    if (skipped) new Notice(tr().statusIdSkipped(skipped, from));
     return n;
   });
   renaming = run.catch(() => undefined);
@@ -644,7 +651,7 @@ export class GanttSettingTab extends PluginSettingTab {
     setting.addText((t) => {
       t.setValue((app.loadLocalStorage(ME_KEY) as string | null) ?? "").onChange((v) => app.saveLocalStorage(ME_KEY, v.trim() || null));
       // open boards follow once it is typed: your card first, and no "Which one is you?"
-      t.inputEl.addEventListener("change", () => void this.plugin.saveLook());
+      t.inputEl.addEventListener("change", () => this.plugin.redrawBoards()); // (not this page: a redraw here would drop the focus)
     });
   }
 
@@ -734,7 +741,8 @@ export class GanttSettingTab extends PluginSettingTab {
           renameStatusInFilters(this.plugin.settings, was, id);
           this.plugin.renameStatusInTabs(was, id);
           this.save();
-          this.redraw(); // the automatic-status choices list the new id (on commit only, so typing isn't cut off)
+          // the choices on this page that hold ids as their values (automatic status) follow in place: a redraw would drop the focus being moved on
+          for (const el of Array.from(this.containerEl.querySelectorAll<HTMLOptionElement | HTMLInputElement>(`option[value="${CSS.escape(was)}"], input[type="checkbox"][value="${CSS.escape(was)}"]`))) el.value = id;
           // the notes holding it follow, under every board's folder (left behind, finished work would read as open)
           const n = await renameStatusInNotes(this.app, this.plugin.boardFolders(), this.plugin.settings.keys.status, was, id);
           if (n) new Notice(tr().statusIdRenamed(n));

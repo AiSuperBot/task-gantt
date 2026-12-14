@@ -632,6 +632,7 @@ const STRINGS = {
   cfRenameSettingOnly: "Only change the column",
   cfRenamed: (count: number) => `Renamed the property in ${count} notes`,
   statusIdRenamed: (count: number) => `Updated the status in ${count} note${count === 1 ? "" : "s"} (Ctrl+Z doesn't undo this)`,
+  statusIdSkipped: (count: number, id: string) => `${count} note${count === 1 ? "" : "s"} couldn't be written and still hold the status “${id}”`, // after a status id rename
   bodyKeptOnClipboard: "The note was deleted. The text you typed is on the clipboard.",
   cfRenameSkipped: (count: number, key: string) => `${count} skipped: they already have a value under “${key}”`,
   setDefaultTagColorName: "Default tag color",

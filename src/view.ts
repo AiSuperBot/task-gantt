@@ -200,8 +200,8 @@ function onCommit(input: HTMLInputElement, commit: () => void): void {
   input.addEventListener("focus", () => (was = input.value));
   const done = () => {
     if (input.value === was) return;
-    was = input.value;
     commit();
+    was = input.value; // as the commit left it (a value it corrected counts as the one saved)
   };
   input.addEventListener("blur", done);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); });
@@ -2266,10 +2266,10 @@ export class GanttView extends ItemView {
   // a filter's field label, and its icon on the chip and in the menus
   private filterFieldLabel(f: Filter): string {
     if (f.kind === "date") return f.field === "start" ? tr().fieldStart : tr().fieldDue;
-    return f.kind === "text" ? tr().fieldName : CAT_FIELDS.find(([k]) => k === f.field)![1]();
+    return f.kind === "text" ? tr().fieldName : CAT_FIELDS.find(([k]) => k === f.field)?.[1]() ?? f.field; // (a field a newer version added: its key)
   }
   private filterIcon(f: Filter): string {
-    return f.kind === "date" ? "calendar" : f.kind === "text" ? "type" : CAT_FIELDS.find(([k]) => k === f.field)![2];
+    return f.kind === "date" ? "calendar" : f.kind === "text" ? "type" : CAT_FIELDS.find(([k]) => k === f.field)?.[2] ?? "filter";
   }
   // a category value's label ("" = unset; status maps id→label)
   private catValueLabel(field: CategoryField, value: string): string {
@@ -5893,8 +5893,8 @@ export class GanttView extends ItemView {
       // 10:30, which would write each one and could clamp the time being typed)
       // (what Enter saved is what Esc then keeps)
       onCommit(inp, () => {
-        this.fieldStart.set(inp, inp.value);
         apply(inp.value);
+        this.fieldStart.set(inp, inp.value); // as saved and shown (an end before the start is clamped to it)
       });
       btn.addEventListener("click", () => this.openTimeDropdown(btn, times[which], apply));
     };
@@ -5916,18 +5916,17 @@ export class GanttView extends ItemView {
       dinp.value = d != null ? String(d) : "";
       dinp.disabled = t.milestone;
     });
-    onCommit(dinp, () => { // once, not at every arrow step (and what Enter saved is what Esc then keeps)
-      this.fieldStart.set(dinp, dinp.value);
+    onCommit(dinp, () => { // once, not at every arrow step
       const n = parseDuration(dinp.value);
-      if (n == null) {
-        repaint(); // revert anything but a whole number ≥ 1
-        return;
+      if (n == null) repaint(); // revert anything but a whole number ≥ 1
+      else {
+        sync();
+        state.start = state.start || dayToStr(this.today());
+        state.end = dayToStr(endForDuration(dayIndex(state.start), n, cal));
+        repaint();
+        void save();
       }
-      sync();
-      state.start = state.start || dayToStr(this.today());
-      state.end = dayToStr(endForDuration(dayIndex(state.start), n, cal));
-      repaint();
-      void save();
+      this.fieldStart.set(dinp, dinp.value); // what Esc then keeps: the value as saved and shown
     });
     repaint();
   }
