@@ -189,9 +189,14 @@ interface Handles {
   hide(): void;
 }
 
-// a date format in the UI language (UTC); some moment locale names ("x-pseudo", …) are unknown to Intl, which then gets the default language
 // a date's weekday in the UI language ("Fri")
 const weekdayOf = (iso: string): string => dateFormat({ weekday: "short" }).format(new Date(`${iso}T00:00:00Z`));
+
+// a period's months in the UI language ("Oct – Dec 2026"); the label it carries is in the work plan deck's words
+const periodName = (p: { start: string; end: string }): string => {
+  const month = (iso: string, year: boolean) => dateFormat(year ? { month: "short", year: "numeric" } : { month: "short" }).format(new Date(`${iso}T00:00:00Z`));
+  return `${month(p.start, p.start.slice(0, 4) !== p.end.slice(0, 4))} – ${month(p.end, true)}`;
+};
 
 // a field saved once, on leaving it or Enter, when its value differs from the one it had on focus (time and number fields fire change
 // at every digit or arrow step)
@@ -207,7 +212,8 @@ function onCommit(input: HTMLInputElement, commit: () => void): void {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); });
 }
 
-// one formatter per language and options, kept: making one costs about 0.1 ms, and cards ask for a weekday each
+// a date format in the UI language (UTC), one per language and options, kept: making one costs about 0.1 ms, and cards ask for a weekday
+// each. Some moment locale names ("x-pseudo", …) are unknown to Intl, which then gets the default language
 const formats = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(o: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = moment.locale() + JSON.stringify(o);
@@ -694,12 +700,16 @@ export class GanttView extends ItemView {
     const t = this.tasks.find((x) => x.path === path);
     if (!t) return this.closeDetail();
     // (once the field is left, the line above closes it)
-    if (this.panelSig !== this.sigOf(t, await readBody(this.app, path))) {
-      // keyboard focus stays on its control (a Tab out of a time field lands on the clock button, which the rebuild replaces)
-      const key = this.detailEl.contains(activeDocument.activeElement) ? (activeDocument.activeElement as HTMLElement).dataset.focus : undefined;
-      await this.openDetail(path);
-      if (key) this.detailEl.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`)?.focus();
-    }
+    if (this.panelSig !== this.sigOf(t, await readBody(this.app, path))) await this.redrawDetail(path);
+  }
+
+  // rebuild the details with keyboard focus staying on its control, found again by its data-focus key (a Tab out of a time field lands on
+  // the clock button, an added tag leaves it in the field for the next one)
+  private async redrawDetail(path: string): Promise<void> {
+    const ae = this.detailEl.doc.activeElement; // the panel's own window (another one, like Settings, may be the active one)
+    const key = ae && this.detailEl.contains(ae) ? (ae as HTMLElement).dataset.focus : undefined;
+    await this.openDetail(path);
+    if (key) this.detailEl.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`)?.focus();
   }
 
   // one automatic-status run (tasks = everything under the default folder; called one at a time from main.ts). Everything is one undoable action,
@@ -1127,7 +1137,7 @@ export class GanttView extends ItemView {
       for (const { t, d } of done) {
         const row = card.createDiv({ cls: "ogantt-pcard-done", attr: { tabindex: "0", role: "button", title: this.doneTip(t, d) } });
         setIcon(row.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), "check-check");
-        row.createSpan({ text: t.name, attr: { dir: "auto" } });
+        row.createSpan({ cls: "ogantt-pcard-dname", text: t.name, attr: { dir: "auto" } });
         if (!d.on) row.createSpan({ cls: "ogantt-pcard-sep", text: "›", attr: { "aria-hidden": "true" } });
         if (!d.on) row.createSpan({ cls: "ogantt-pcard-steps", text: d.cards.map((c) => withoutName(c.card, t.name)).join(", "), attr: { dir: "auto" } });
         row.onclick = () => void this.openDetail(t.path);
@@ -1641,9 +1651,9 @@ export class GanttView extends ItemView {
       this.insightEnter = true;
       this.rerender();
     };
-    for (const p of this.plans ?? []) m.addItem((i) => i.setTitle(`${isolate(p.snapshot.period.label)} · ${tr().insPlanOf(date(p.snapshot.exported.slice(0, 10)))}`).setIcon("file-check").onClick(() => pick({ path: p.path })));
+    for (const p of this.plans ?? []) m.addItem((i) => i.setTitle(`${isolate(periodName(p.snapshot.period))} · ${tr().insPlanOf(date(p.snapshot.exported.slice(0, 10)))}`).setIcon("file-check").onClick(() => pick({ path: p.path })));
     if (this.plans?.length) m.addSeparator();
-    for (const period of planPeriods(this.today(), -1)) m.addItem((i) => i.setTitle(`${isolate(period.label)} · ${tr().insNoPlan}`).setIcon("calendar").onClick(() => pick({ period })));
+    for (const period of planPeriods(this.today(), -1)) m.addItem((i) => i.setTitle(`${isolate(periodName(period))} · ${tr().insNoPlan}`).setIcon("calendar").onClick(() => pick({ period })));
     const r = anchor.getBoundingClientRect();
     m.showAtPosition({ x: r.left, y: r.bottom + 4 }, anchor.doc);
   }
@@ -1688,13 +1698,13 @@ export class GanttView extends ItemView {
     const head = page.createDiv({ cls: "ogantt-ins-head" });
     const said = head.createDiv({ cls: "ogantt-ins-head-text" });
     const pick = said.createEl("button", { cls: "ogantt-ins-pick", attr: { "aria-haspopup": "menu" } });
-    pick.createSpan({ cls: "ogantt-ins-period", text: choice.period.label, attr: { dir: "auto" } });
+    pick.createSpan({ cls: "ogantt-ins-period", text: periodName(choice.period), attr: { dir: "auto" } });
     setIcon(pick.createSpan({ cls: "ogantt-ins-caret", attr: { "aria-hidden": "true" } }), "chevron-down");
     pick.onclick = () => this.pickInsight(pick);
     said.createDiv({ cls: "ogantt-ins-caption", text: choice.snapshot ? tr().insCaptionPlan(date(choice.snapshot.exported.slice(0, 10)), choice.snapshot.tasks.length) : tr().insCaptionNoPlan });
     if (!report.rows.length) {
       const empty = page.createDiv({ cls: "ogantt-ins-empty" });
-      empty.createDiv({ cls: "ogantt-ins-empty-title", text: tr().insEmpty(choice.period.label) });
+      empty.createDiv({ cls: "ogantt-ins-empty-title", text: tr().insEmpty(periodName(choice.period)) });
       empty.createDiv({ cls: "ogantt-ins-empty-desc", text: tr().insEmptyDesc });
       return;
     }
@@ -5156,24 +5166,28 @@ export class GanttView extends ItemView {
     const folder = await this.newTaskFolder();
     if (this.refuseReadOnly([normalizePath(`${folder}/${tr().newTaskName}.md`)])) return; // a note made in a read-only room would stay on this computer only
     let created: string[] = [];
+    const { statuses, autoStatus, keys } = this.plugin.settings;
+    const todo = autoStatusTargets(statuses, autoStatus).notStarted[0];
     await this.mutate(tr().undoCreate(tr().newTaskName), [], async () => {
       created = await createTask(this.app, this.plugin.settings, folder, tr().newTaskName, kind);
       // a one-day task today on the timeline; on the board and team undated, in the not-started status (so it doesn't turn up overdue on top the next day)
-      const { statuses, autoStatus, keys } = this.plugin.settings;
-      const todo = autoStatusTargets(statuses, autoStatus).notStarted[0];
       if (this.layout === "timeline") {
         const today = dayToStr(this.today());
         await writeDates(this.app, this.plugin.settings, created[0], today, today, false);
       }
-      if (todo) await writeField(this.app, created[0], keys.status, todo);
       // a tab filtered to one person (My work) gives them the task, so it shows where it was made; else a worker's new task is theirs (a team
       // lead's waits for the person it is for)
       const me = this.me();
       const owner = this.filterOwner() ?? (me && !isLead(this.app) ? this.assigneeList().find((a) => linkLabel(a) === me) ?? me : undefined);
       if (owner) await editListField(this.app, created[0], keys.assignee, owner, true);
+      if (todo) await writeField(this.app, created[0], keys.status, todo); // the last write: the details wait for it (below)
       return { created };
     });
     if (!created.length) return;
+    // the metadata cache reads a new note a moment after it is written, and until then it reads as a plain note: wait (up to a second) for
+    // the last write, so the details open with what it is (a Kanban task's steps), not a plain note's fields that stay while it is named
+    const read = () => { const fm = this.app.metadataCache.getCache(created[0])?.frontmatter; return todo ? fm?.[keys.status] === todo : !!fm; };
+    for (let i = 0; i < 20 && !read(); i++) await new Promise((r) => window.setTimeout(r, 50));
     await this.refresh();
     await this.openDetail(created[0], true);
   }
@@ -5324,7 +5338,7 @@ export class GanttView extends ItemView {
       setIcon(x, "x");
       x.onclick = () => void this.editList(now(), field, v, false).then(changed);
     }
-    const add = host.createEl("input", { cls: "ogantt-tag-add", type: "text", attr: { placeholder: tags ? tr().addTagPlaceholder : tr().addAssigneePlaceholder } });
+    const add = host.createEl("input", { cls: "ogantt-tag-add", type: "text", attr: { placeholder: tags ? tr().addTagPlaceholder : tr().addAssigneePlaceholder, "data-focus": `add-${field}` } });
     // suggest existing values to avoid spelling drift ("[[" suggests notes for assignees)
     if (tags) this.attachSingleTagSuggestions(add, values);
     else {
@@ -5332,11 +5346,14 @@ export class GanttView extends ItemView {
       if (names.length) this.attachSuggestions(add, (list) => names.forEach((n) => list.createEl("option", { value: n })));
       attachLinkSuggest(this.app, add, path);
     }
-    add.addEventListener("keydown", (e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); add.blur(); } });
-    add.addEventListener("change", () => {
+    // Enter adds and stays in the field for the next one; leaving the field adds what was typed
+    const commit = () => {
       const v = tags ? add.value.trim().replace(/^#/, "") : add.value.trim();
+      add.value = "";
       if (v) void this.editList(now(), field, v, true).then(changed);
-    });
+    };
+    add.addEventListener("keydown", (e) => { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); commit(); } });
+    add.addEventListener("change", commit);
     return add;
   }
 
@@ -5460,7 +5477,7 @@ export class GanttView extends ItemView {
     if (t.kind === "note") this.updateField(fieldRow(tr().fieldUpdate), t);
 
     // assignees and tags (multi-valued): × on a chip removes, input + Enter adds ("[[" picks a note as an assignee; drag & drop adds too)
-    const reopen = () => { if (this.selectedPath) void this.openDetail(this.selectedPath); };
+    const reopen = () => { if (this.selectedPath) void this.redrawDetail(this.selectedPath); };
     // the current path, so an action pressed right after a rename from the title (before the panel is redrawn) doesn't use the old one
     const here = () => this.selectedPath ?? t.path;
     for (const [field, label] of [["assignees", tr().fieldAssignee], ["tags", tr().fieldTags]] as const) {
@@ -5825,11 +5842,12 @@ export class GanttView extends ItemView {
       const chip = chips.createDiv({ cls: "ogantt-date-chip" });
       const ico = chip.createSpan({ cls: "ogantt-date-ico" });
       setIcon(ico, "calendar");
-      chip.createSpan({ cls: "ogantt-date-cap", text: which === "start" ? tr().colStart : tr().colDue });
+      const cap = which === "start" ? tr().colStart : tr().colDue;
+      chip.createSpan({ cls: "ogantt-date-cap", text: cap });
       const val = chip.createEl("button", { cls: "ogantt-date-val", attr: { "data-focus": `date-${which}` } });
       const x = chip.createEl("button", { cls: "ogantt-date-x clickable-icon" });
       setIcon(x, "x");
-      x.setAttr("aria-label", tr().clearWhich(which === "start" ? tr().colStart : tr().colDue)); // which date, not just "Clear"
+      x.setAttr("aria-label", tr().clearWhich(cap)); // which date, not just "Clear"
       const paint = () => {
         const iso = state[which];
         // × visibility is handled by CSS via .is-empty
@@ -5841,6 +5859,7 @@ export class GanttView extends ItemView {
           val.setText(which === "start" ? tr().fieldStart : tr().fieldDue);
           chip.addClass("is-empty");
         }
+        val.setAttr("aria-label", iso ? `${cap} ${val.getText()}` : null); // which date, as its caption says (empty, the button says it)
       };
       painters.push(paint);
       chip.addEventListener("click", (e) => {
@@ -5868,10 +5887,10 @@ export class GanttView extends ItemView {
     const tfield = trow.createDiv({ cls: "ogantt-detail-field ogantt-time-inputs" });
     const makeTime = (which: "start" | "end"): void => {
       const wrap = tfield.createDiv({ cls: "ogantt-time-wrap" });
-      const inp = wrap.createEl("input", { cls: "ogantt-time-input", type: "time" });
-      const btn = wrap.createEl("button", { cls: "clickable-icon ogantt-time-btn", attr: { "data-focus": `time-${which}` } });
+      const name = tr().timeWhich(which === "start" ? tr().colStart : tr().colDue); // which time, not just "Time"
+      const inp = wrap.createEl("input", { cls: "ogantt-time-input", type: "time", attr: { "aria-label": name } });
+      const btn = wrap.createEl("button", { cls: "clickable-icon ogantt-time-btn", attr: { "data-focus": `time-${which}`, "aria-label": name } });
       setIcon(btn, "clock");
-      btn.setAttr("aria-label", tr().timeWhich(which === "start" ? tr().colStart : tr().colDue)); // which time, not just "Time"
       const paint = () => {
         inp.value = times[which];
         const dis = !state[which] || (which === "start" && t.milestone);

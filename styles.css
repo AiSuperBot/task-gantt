@@ -1765,8 +1765,9 @@ button.ogantt-date-val {
 .ogantt-date-chip.is-empty .ogantt-date-val {
   color: var(--text-muted);
 }
-/* hide × when the date is empty */
-.ogantt-date-chip.is-empty .ogantt-date-x {
+/* hide × and the caption when the date is empty (the button says which date) */
+.ogantt-date-chip.is-empty .ogantt-date-x,
+.ogantt-date-chip.is-empty .ogantt-date-cap {
   display: none;
 }
 .ogantt-date-x {
@@ -2954,6 +2955,9 @@ button.ogantt-report-suggest-btn {
   background: color-mix(in srgb, var(--color-orange) 12%, transparent);
   font-size: var(--font-ui-smaller);
   color: var(--text-normal);
+  /* a long list scrolls in place, so it never pushes the actions out of the dialog */
+  max-height: 8.5em;
+  overflow-y: auto;
 }
 .ogantt-kbd {
   padding: 1px 5px;
@@ -3358,6 +3362,14 @@ button.ogantt-whoami-person {
 }
 .ogantt-pcard-sep {
   color: var(--text-faint);
+}
+/* the task's name stays on one line; its steps give way first */
+.ogantt-pcard-dname {
+  flex: none;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ogantt-pcard-steps {
   min-width: 0;

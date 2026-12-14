@@ -1392,14 +1392,15 @@ export class GanttSettingTab extends PluginSettingTab {
           { name: tr().setAiHeadersName, desc: tr().setAiHeadersDesc, visible: () => this.showAiAdvanced(), render: (x) => this.ctlAiArea(x, "headers", '{"api-key": "{key}"}') },
           { name: tr().setAiTimeoutName, desc: tr().setAiTimeoutDesc, visible: () => this.showAiAdvanced(), render: (x) => this.ctlAiTimeout(x) },
           // the facts file a local assistant reads (the team lead sets it on their own computer): with the assistant, not first on the page
-          { name: "Board facts file", desc: "Optional vault-relative JSON path for your local assistant. Leave blank to turn it off.", render: x => x.addText(t => {
+          // (a render returns nothing or a cleanup function: Obsidian calls what it returns when the row is torn down)
+          { name: "Board facts file", desc: "Optional vault-relative JSON path for your local assistant. Leave blank to turn it off.", render: (x) => { x.addText(t => {
             t.setValue(s.aiDataFile).setPlaceholder(".task-gantt/board.json");
             t.inputEl.addEventListener("change", () => {
               const value = t.getValue().trim();
               if (value && !validFactsPath(value)) { new Notice("Choose a vault-relative .json path."); t.setValue(s.aiDataFile); return; }
               s.aiDataFile = value; this.save();
             });
-          }) },
+          }); } },
         ],
       },
       {
