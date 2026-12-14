@@ -710,8 +710,13 @@ export class GanttView extends ItemView {
   private async redrawDetail(path: string): Promise<void> {
     const ae = this.detailEl.doc.activeElement; // the panel's own window (another one, like Settings, may be the active one)
     const key = ae && this.detailEl.contains(ae) ? (ae as HTMLElement).dataset.focus : undefined;
-    await this.openDetail(path);
+    // the next value already being typed in an add field: no rebuild under it (removing the field would save what is typed so far as a
+    // value); the next Enter shows both
+    if (key?.startsWith("add-") && (ae as HTMLInputElement).value) return;
+    // the fields are made before the build's first wait, so focus goes back before a key can land elsewhere (and never into a newer build)
+    const built = this.openDetail(path);
     if (key) this.detailEl.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`)?.focus();
+    await built;
   }
 
   // one automatic-status run (tasks = everything under the default folder; called one at a time from main.ts). Everything is one undoable action,

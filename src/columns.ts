@@ -549,6 +549,8 @@ function paintTags(ctx: BoardContext, td: HTMLElement, tags: string[]): void {
 function openListEditor(ctx: BoardContext, anchor: HTMLElement, t: Task, field: "tags" | "assignees"): void {
   openPopover(anchor, "ogantt-tagmenu", (menu) => {
     const build = (): void => {
+      // the next value already being typed: no rebuild under it (removing the field would save what is typed so far); the next Enter shows both
+      if (menu.querySelector<HTMLInputElement>(".ogantt-tag-add")?.value) return;
       menu.empty();
       ctx.chipList(menu, t.path, field, build).focus(); // stay in the field to add more
     };
