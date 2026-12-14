@@ -47,6 +47,9 @@ const ext = insights({ board: "Team", rows: [row("J", "open", { plannedEnd: "202
 check("extended: past its plan is overdue, before it is open", ext.units.find((u) => u.name === "J").outcome === "overdue" && ext.units.find((u) => u.name === "K").outcome === "open");
 check("extended: counted when more than once, carried on each slip", ext.extended === 2 && ext.slips.find((x) => x.name === "J").extensions === 2);
 check("prompt: an extension goes with its slip", causesPrompt(ext, "Q4", { late: "late", overdue: "overdue", open: "open" })[1].content.includes("- L | Dana | late +3 workdays, due date extended 3× |"));
+const ex = insights({ board: "Team", rows: [row("A", "onTime"), row("X", "extra"), row("Y", "added"), row("Z", "late", { slip: 1, reason: "r" })] }, "2026-12-03", "Unassigned");
+check("extra: counted apart from added, and outside the plan's share", ex.total.extra === 1 && ex.total.added === 1 && ex.total.percent === 50);
+check("extra: last on the strip, after added work, and never a slip", ex.units.map((u) => u.name).join() === "A,Z,Y,X" && !ex.slips.some((s) => s.name === "X"));
 check("no rows → nothing to say, no division by zero", insights({ board: "T", rows: [] }, "2026-12-03", "-").total.percent === null && insights({ board: "T", rows: [] }, "2026-12-03", "-").avgSlip === null);
 
 const words = { late: "late", carried: "carried over", dropped: "dropped", overdue: "overdue", onTime: "on time", open: "open", added: "added" };

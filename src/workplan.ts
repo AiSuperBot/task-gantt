@@ -58,6 +58,9 @@ export interface PlanPeriod {
   label: string; // "רבעון 1 · 2027"
 }
 
+// a period in a file's name: "רבעון 3 2026" (a quarter and a half starting the same month are told apart)
+export const periodFile = (p: PlanPeriod): string => p.label.replace(/\s*·\s*/g, " ");
+
 // this and the next calendar quarter, this and the next half
 export function planPeriods(today: number, offset = 0): PlanPeriod[] {
   const d = new Date(today * DAY_MS);

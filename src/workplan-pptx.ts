@@ -1,6 +1,6 @@
 // draws a work plan (laid out by workplan.ts) as a PowerPoint deck: a 16:9 slide per page, right to left, Arial. Dark text on light tints
 // with outlines a shade darker, so it reads in greyscale print as well as projected
-import { baselineCaption, reportTables, type ActualReport, type Outcome } from "./actual";
+import { reportTables, summaryCaption, type ActualReport, type Outcome } from "./actual";
 import { fitText, textEm } from "./workplan";
 import PptxGenJS from "pptxgenjs";
 import { MARK, SLIDE, WP_TEXT, type Bar, type Box, type LegendKind, type Look, type Side, type WorkPlan } from "./workplan";
@@ -67,7 +67,7 @@ function besideText(s: Slide, l: Side, muted: boolean): void {
 }
 
 function outcomeStyle(outcome:Outcome|undefined, color:string, look:Look) {
-  const s = style(outcome==="onTime" || outcome==="late" ? "done" : look,color);
+  const s = style(outcome==="onTime" || outcome==="late" || outcome==="extra" ? "done" : look,color);
   if(outcome==="dropped") return {fill:WHITE,ink:MUTED,line:{color:"89949f",width:1,dashType:"sysDot"} as Line};
   if(outcome==="late" || outcome==="carried") return {...s,line:RISK_LINE};
   return s;
@@ -103,7 +103,7 @@ export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promi
   pptx.rtlMode = true;
   pptx.title = `${plan.title.text} · ${plan.subtitle.text}`;
   const tables = report && reportTables(report);
-  if (report && tables) layTable(pptx, "ביצוע מול תכנון · סיכום", baselineCaption(report), tables.summary, tables.summary[0].map((_,i)=>i===0?2.5:10/(tables.summary[0].length-1)));
+  if (report && tables) layTable(pptx, "ביצוע מול תכנון · סיכום", summaryCaption(report), tables.summary, tables.summary[0].map((_,i)=>i===0?2.5:10/(tables.summary[0].length-1)));
   plan.pages.forEach((page, i) => {
     const s = pptx.addSlide();
     s.addText(plan.title.text, { ...at(plan.title), ...font(plan.title.text), fontSize: plan.title.size, bold: true, color: INK, align: "right", valign: "top", margin: 0 });
@@ -142,6 +142,8 @@ export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promi
     if (plan.pages.length > 1) s.addText(`${i + 1}/${plan.pages.length}`, { x: 0.3, y: SLIDE.h - 0.45, w: 0.6, h: 0.2, ...font(""), fontSize: 9, color: MUTED, align: "left", valign: "bottom", margin: 0 });
   });
   if (report && tables) layTable(pptx,"ביצוע מול תכנון · סטיות",report.period.label,tables.deviations,[2.35,1.65,1.35,1.55,1.0,1.7,2.9]);
+  // work finished in the period outside the plan: a slide only when there is some
+  if (report && tables && tables.extra.length > 1) layTable(pptx, "בוצע ולא תוכנן", report.period.label, tables.extra, [5.6, 3.6, 2.0]);
   return (await pptx.write({ outputType: "arraybuffer", compression: true })) as ArrayBuffer;
 }
 
@@ -150,14 +152,15 @@ export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promi
 function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][], widths:number[]):void {
   const left=(SLIDE.w-widths.reduce((sum,v)=>sum+v,0))/2, top=1.19, lineH=0.23;
   const point=11;
-  function wrap(text:string, width:number):string[] {
-    const limit=(width-0.18)*72/point;
+  // a header wraps at its own size and weight, so a long one goes over two lines rather than shrinking
+  function wrap(text:string, width:number, size=point, bold=false):string[] {
+    const limit=(width-0.18)*72/size;
     const lines:string[]=[]; let line="";
     for (const word of text.trim().split(/\s+/)) {
       const next=line ? line+" "+word : word;
-      if(line && textEm(next)>limit){lines.push(line);line="";}
-      if (textEm(word)>limit) {
-        for(const c of word){if(line && textEm(line+c)>limit){lines.push(line);line="";}line+=c;}
+      if(line && textEm(next,bold)>limit){lines.push(line);line="";}
+      if (textEm(word,bold)>limit) {
+        for(const c of word){if(line && textEm(line+c,bold)>limit){lines.push(line);line="";}line+=c;}
       } else line=line?line+" "+word:word;
     }
     lines.push(line); return lines;
@@ -168,7 +171,7 @@ function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][],
       const value=lines.join("\n");
       const fitted=fitText(lines.reduce((a,b)=>textEm(a)>textEm(b)?a:b,""),widths[i]-0.16,height,header?12:point,false,header);
       return {text:value,options:{fontFace:"Arial",fontSize:Math.min(header?12:point,fitted.size),bold:header,
-        align:"right",valign:"middle",color:header?WHITE:INK,fill:{color:header?DARK:WHITE},rtlMode:font(value).rtlMode}};
+        align:"right",valign:"middle",color:header?WHITE:INK,fill:{color:header?DARK:WHITE},rtlMode:font(value).rtlMode,lang:font(value).lang}};
     });
     slide.addTable([values.reverse()],{x:left,y,w:widths.reduce((s,v)=>s+v,0),h:height,
       colW:[...widths].reverse(),rowH:height,margin:0.055,border:{color:GRID,pt:0.6},autoPage:false});
@@ -177,8 +180,9 @@ function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][],
   function page(){
     slide=pptx.addSlide();y=top;
     slide.addText(title,{...font(title),x:0.35,y:0.23,w:12.6,h:0.48,fontSize:24,bold:true,align:"right",color:INK,margin:0});
-    slide.addText(caption,{...font(caption),x:0.35,y:0.77,w:12.6,h:0.27,fontSize:12,align:"right",color:MUTED,margin:0});
-    addRow(rows[0].map((c,i)=>wrap(c,widths[i])),0.52,true);
+    const cap=fitText(caption,12.6,0.4,12,true); // a long caption (no saved plan) goes over two lines
+    slide.addText(cap.text,{...font(caption),x:0.35,y:0.77,w:12.6,h:0.4,fontSize:cap.size,align:"right",valign:"top",color:MUTED,margin:0});
+    addRow(rows[0].map((c,i)=>wrap(c,widths[i],12,true)),0.52,true);
   }
   page();
   for(const row of rows.slice(1)){

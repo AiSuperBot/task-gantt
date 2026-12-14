@@ -1,7 +1,8 @@
 import { Notice, Plugin, WorkspaceLeaf, TFolder, TFile, Menu, TAbstractFile, normalizePath } from "obsidian";
 import { GanttSettings, DEFAULT_SETTINGS, GanttSettingTab, folderPath, isLead } from "./settings";
-import { GanttView, SEEN_KEY, SHOTS_KEY } from "./view";
+import { GanttView, RENAMES_KEY, SEEN_KEY, SHOTS_KEY } from "./view";
 import { moveShots, readShots } from "./report";
+import { addRename, readRenames } from "./actual";
 import { VIEW_TYPE_GANTT, GanttViewState, STATUS_GROUPS } from "./types";
 import { t } from "./i18n";
 import { collectTasks, inferStatusGroup, movePaths } from "./model";
@@ -126,6 +127,12 @@ export default class GanttPlugin extends Plugin {
         if (board?.covers(file.path) || board?.covers(oldPath)) this.scheduleFacts();
         if (file instanceof TFile) migrateRenamedPath(this, oldPath, file.path);
         if (file instanceof TFile || file instanceof TFolder) this.moveBoards(oldPath, file.path);
+        // kept where the team lead compares plans: a plan saved before a rename still finds the task (this computer only)
+        if (isLead(this.app) && (file instanceof TFolder || (file instanceof TFile && file.extension === "md"))) {
+          const renames = readRenames(this.app.loadLocalStorage(RENAMES_KEY));
+          const next = addRename(renames, oldPath, file.path, new Date().toISOString());
+          if (next !== renames) this.app.saveLocalStorage(RENAMES_KEY, next);
+        }
       })
     );
     // deletions schedule the orphan cleanup

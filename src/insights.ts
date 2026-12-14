@@ -5,8 +5,9 @@ import { linkLabel } from "./links";
 
 type Row = ActualReport["rows"][number];
 
-// a person's or a project's outcomes. overdue: planned, still open past its due date; open: not due yet. percent = on time ÷ everything
-// due by now (on time, late, carried over, overdue), null while nothing has come due
+// a person's or a project's outcomes. overdue: planned, still open past its due date; open: not due yet; added and extra (finished in the
+// period) are outside the plan. percent = on time ÷ everything planned that is due by now (on time, late, carried over, overdue), null while
+// nothing has come due
 export interface Tally {
   name: string;
   onTime: number;
@@ -16,6 +17,7 @@ export interface Tally {
   dropped: number;
   open: number;
   added: number;
+  extra: number;
   percent: number | null;
 }
 // a task that went wrong, with what is known about why
@@ -43,13 +45,13 @@ export interface Insight {
   avgSlip: number | null; // the mean slip of late finishes, in workdays
   overdue: number;
   extended: number; // tasks whose due date was pushed out more than once (a slip an extension hides)
-  units: Unit[]; // every task, as the strip reads: on time, late, not done by its date (overdue, carried over), dropped, not due yet, added
+  units: Unit[]; // every task, as the strip reads: on time, late, not done by its date (overdue, carried over), dropped, not due yet, added, extra
   slips: Slip[]; // late, carried over, overdue and dropped work, the biggest slip first
   missing: number; // slipped work (late, carried over, overdue) without a reason
 }
-const ORDER: Unit["outcome"][] = ["onTime", "late", "overdue", "carried", "dropped", "open", "added"];
+const ORDER: Unit["outcome"][] = ["onTime", "late", "overdue", "carried", "dropped", "open", "added", "extra"];
 
-const tally = (name: string): Tally => ({ name, onTime: 0, late: 0, carried: 0, overdue: 0, dropped: 0, open: 0, added: 0, percent: null });
+const tally = (name: string): Tally => ({ name, onTime: 0, late: 0, carried: 0, overdue: 0, dropped: 0, open: 0, added: 0, extra: 0, percent: null });
 const settle = (t: Tally): Tally => {
   const due = t.onTime + t.late + t.carried + t.overdue;
   return { ...t, percent: due ? Math.round((100 * t.onTime) / due) : null };

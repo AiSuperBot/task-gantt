@@ -3620,7 +3620,7 @@ button.ogantt-whoami-person {
   transform: translateY(-2px);
   filter: brightness(1.15);
 }
-.ogantt-ins-cell:not(.is-added) + .ogantt-ins-cell.is-added {
+.ogantt-ins-cell:not(.is-added, .is-extra) + .ogantt-ins-cell:is(.is-added, .is-extra) {
   margin-inline-start: 10px;
 }
 /* the key counts: a swatch, the number, its words, and a quiet line under it where one says more */
@@ -3674,6 +3674,13 @@ button.ogantt-whoami-person {
 .ogantt-ins-swatch.is-added {
   background: none;
   outline: 1px dashed var(--text-faint);
+  outline-offset: -1px;
+}
+/* finished outside the plan: added work's outline in the on-time colour, lightly filled */
+.ogantt-ins-cell.is-extra,
+.ogantt-ins-swatch.is-extra {
+  background: color-mix(in srgb, var(--ins-on-time) 30%, transparent);
+  outline: 1px dashed var(--ins-on-time);
   outline-offset: -1px;
 }
 /* the cards below: who and which project, what slipped and why */

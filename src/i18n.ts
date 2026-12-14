@@ -293,13 +293,13 @@ const STRINGS = {
   insOnTimeOf: (a: number, b: number, over: boolean) => `${a} of ${b} ${over ? "due in the period" : "due so far"}`,
   insNothingDue: "Nothing has come due yet",
   insStrip: "The plan, a cell per task", // the plan's strip, a cell per task (its accessible name)
-  insKey: (k: "onTime" | "late" | "missed" | "dropped" | "open" | "added") => ({ onTime: "on time", late: "finished late", missed: "not done by its date", dropped: "dropped", open: "not due yet", added: "added after the plan" })[k], // after a count: "6 on time"
+  insKey: (k: "onTime" | "late" | "missed" | "dropped" | "open" | "added" | "extra") => ({ onTime: "on time", late: "finished late", missed: "not done by its date", dropped: "dropped", open: "not due yet", added: "added after the plan", extra: "done outside the plan" })[k], // after a count: "6 on time"
   insAvgSlip: (d: number) => `+${d} workdays on average`,
   insOverdueNow: (n: number) => `${n} overdue now`,
   insFindAgain: "Ask again",
   insPeople: "People",
   insProjects: "Projects",
-  insOutcome: (o: "onTime" | "late" | "carried" | "dropped" | "open" | "added" | "overdue") => ({ onTime: "On time", late: "Late", carried: "Carried over", dropped: "Dropped", open: "Open", added: "Added", overdue: "Overdue" })[o],
+  insOutcome: (o: "onTime" | "late" | "carried" | "dropped" | "open" | "added" | "extra" | "overdue") => ({ onTime: "On time", late: "Late", carried: "Carried over", dropped: "Dropped", open: "Open", added: "Added", extra: "Done outside the plan", overdue: "Overdue" })[o],
   insSlips: "What slipped",
   insNoSlips: "Nothing slipped. Every task that came due was done on time.",
   insNoReason: "No reason yet",

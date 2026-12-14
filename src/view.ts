@@ -91,8 +91,8 @@ import { BoardContext, Move, MutateResult, StatusChange } from "./board";
 import { CellColumn, ColumnDef, allColumns, columnList, columnWidth, disabledLast, manualComparator, moveColumn, paintProgress, progressPct, statusKind, statusMark, taskComparator, toggleColumn, visibleColumns } from "./columns";
 import { boardColumns, boardWhen, byPerson, cardParts, isSprint, quietSince, reportSections } from "./lanes";
 import type { AiBoard, Edit, Fields } from "./ai";
-import { compare, factsNote, buildActualPlan, readSnapshot, type Snapshot, planTask, snapshotText } from "./actual";
-import { buildWorkPlan, planPeriods, PlanPeriod } from "./workplan";
+import { compare, factsNote, buildActualPlan, followRenames, readRenames, readSnapshot, type Snapshot, planTask, snapshotText } from "./actual";
+import { buildWorkPlan, periodFile, planPeriods, PlanPeriod } from "./workplan";
 
 const ROW_H = 30; // shared row height
 // a key pressed while an input method is composing (Enter confirms the conversion and Esc cancels it; neither is meant for us)
@@ -152,6 +152,8 @@ const ASKED_KEY = "task-gantt-me-asked";
 const STEPS_KEY = "task-gantt-steps-seen";
 // the day this computer first saw each task, by path (this device only): the quiet mark waits its first work week (see quietSince)
 export const SEEN_KEY = "task-gantt-first-seen";
+// the renames this computer saw (a teammate's arrives as a rename too): plan vs actual finds a planned task that was renamed since
+export const RENAMES_KEY = "task-gantt-renames";
 // the kind ＋ New task makes on this computer: the one last picked from its menu (a team working in Kanban tasks picks it once)
 const KIND_KEY = "task-gantt-new-kind";
 // the layout a new tab opens in on this computer: the one last picked by hand, People at first (where a worker finds their own card)
@@ -1626,11 +1628,12 @@ export class GanttView extends ItemView {
   // the plans saved for this board (the .plan.json beside each exported work plan), newest first
   private async savedPlans(): Promise<{ snapshot: Snapshot; path: string }[]> {
     const folder = this.folder;
+    const renames = readRenames(this.app.loadLocalStorage(RENAMES_KEY)); // a board folder renamed since keeps its plans
     const found: { snapshot: Snapshot; path: string }[] = [];
     for (const file of this.app.vault.getFiles().filter((f) => f.path.toLowerCase().endsWith(".plan.json"))) {
       try {
         const snapshot = readSnapshot(await this.app.vault.cachedRead(file));
-        if (snapshot && snapshot.folder === folder) found.push({ snapshot, path: file.path });
+        if (snapshot && followRenames(snapshot.folder, renames, snapshot.exported) === folder) found.push({ snapshot, path: file.path });
       } catch (e) {
         console.warn("Unreadable snapshot", file.path, e);
       }
@@ -1697,7 +1700,7 @@ export class GanttView extends ItemView {
     const today = this.today();
     const choice = this.insightChoice();
     const board = this.folder ? this.folder.split("/").pop()! : tr().vaultRoot;
-    const report = compare(choice.snapshot, this.tasks.filter((t) => !this.disabled.has(t.path)), { period: choice.period, today, settings: s, board, snapshotPath: choice.path });
+    const report = compare(choice.snapshot, this.tasks.filter((t) => !this.disabled.has(t.path)), { period: choice.period, today, settings: s, board, snapshotPath: choice.path, renames: readRenames(this.app.loadLocalStorage(RENAMES_KEY)) });
     const ins = insights(report, dayToStr(today), tr().presetUnassigned);
     const date = (d: string) => formatDate(d, s.dateFormat);
     const page = main.createDiv({ cls: "ogantt-ins-page" });
@@ -1708,7 +1711,8 @@ export class GanttView extends ItemView {
     pick.createSpan({ cls: "ogantt-ins-period", text: periodName(choice.period), attr: { dir: "auto" } });
     setIcon(pick.createSpan({ cls: "ogantt-ins-caret", attr: { "aria-hidden": "true" } }), "chevron-down");
     pick.onclick = () => this.pickInsight(pick);
-    said.createDiv({ cls: "ogantt-ins-caption", text: choice.snapshot ? tr().insCaptionPlan(date(choice.snapshot.exported.slice(0, 10)), choice.snapshot.tasks.length) : tr().insCaptionNoPlan });
+    // the planned tasks as the comparison counts them (routine work and absences drawn on the plan aren't), as the deck's summary does
+    said.createDiv({ cls: "ogantt-ins-caption", text: choice.snapshot ? tr().insCaptionPlan(date(choice.snapshot.exported.slice(0, 10)), report.total.planned) : tr().insCaptionNoPlan });
     if (!report.rows.length) {
       const empty = page.createDiv({ cls: "ogantt-ins-empty" });
       empty.createDiv({ cls: "ogantt-ins-empty-title", text: tr().insEmpty(periodName(choice.period)) });
@@ -1728,8 +1732,8 @@ export class GanttView extends ItemView {
       ["open", (x: Tally) => x.open],
     ] as const;
     const part = (o: Unit["outcome"]) => (o === "overdue" || o === "carried" ? "missed" : o);
-    const counted = (x: Tally) => [...parts.filter(([, n]) => n(x)).map(([k, n]) => `${n(x)} ${tr().insKey(k)}`), ...(x.added ? [`${x.added} ${tr().insKey("added")}`] : [])].join(" · ");
-    // the figure that leads, and the plan beside it: a cell per task (added work after a gap), with a key that counts
+    const counted = (x: Tally) => [...parts.filter(([, n]) => n(x)).map(([k, n]) => `${n(x)} ${tr().insKey(k)}`), ...(["added", "extra"] as const).filter((k) => x[k]).map((k) => `${x[k]} ${tr().insKey(k)}`)].join(" · ");
+    // the figure that leads, and the plan beside it: a cell per task (work outside the plan after a gap), with a key that counts
     const t = ins.total;
     const hero = page.createDiv({ cls: "ogantt-ins-hero" });
     const fig = hero.createDiv({ cls: "ogantt-ins-figure" });
@@ -1757,7 +1761,8 @@ export class GanttView extends ItemView {
     };
     for (const [k, n] of parts) keyItem(k, n(t), k === "late" && ins.avgSlip ? tr().insAvgSlip(ins.avgSlip) : k === "missed" && ins.overdue ? tr().insOverdueNow(ins.overdue) : "");
     keyItem("added", t.added);
-    // who and which project: a bar each, split the same way (the rest of the track is not due yet); work added after the plan sits beside it
+    keyItem("extra", t.extra);
+    // who and which project: a bar each, split the same way (the rest of the track is not due yet); work outside the plan sits beside it
     const grid = page.createDiv({ cls: "ogantt-ins-grid" });
     const meters = (title: string, list: Tally[]) => {
       const card = grid.createDiv({ cls: "ogantt-ins-card" });
@@ -1769,7 +1774,7 @@ export class GanttView extends ItemView {
         const bar = row.createDiv({ cls: "ogantt-ins-bar", attr: { role: "img", "aria-label": `${x.name}: ${words}` } });
         for (const [k, n] of parts) if (n(x)) bar.createSpan({ cls: `ogantt-ins-seg is-${k}` }).style.flexGrow = String(n(x));
         row.createSpan({ cls: "ogantt-ins-pct", text: x.percent === null ? "—" : `${x.percent}%` });
-        row.createSpan({ cls: "ogantt-ins-plus", text: x.added ? `+${x.added}` : "" });
+        row.createSpan({ cls: "ogantt-ins-plus", text: x.added + x.extra ? `+${x.added + x.extra}` : "" });
       }
     };
     meters(tr().insPeople, ins.people);
@@ -1848,7 +1853,7 @@ export class GanttView extends ItemView {
     this.causes.set(key, { state: "busy", text: "" });
     this.rerender();
     try {
-      const kinds = ["onTime", "late", "carried", "dropped", "open", "added", "overdue"] as const;
+      const kinds = ["onTime", "late", "carried", "dropped", "open", "added", "extra", "overdue"] as const;
       const words = Object.fromEntries(kinds.map((k) => [k, tr().insOutcome(k).toLowerCase()])) as Record<(typeof kinds)[number], string>;
       const reply = readReply(await aiCall(this.plugin, this.plugin.settings.ai.chatPath, chatRequest(this.plugin, causesPrompt(ins, period, words), { max_tokens: 900, words: true })));
       const text = reply?.content?.trim() ?? "";
@@ -1958,7 +1963,7 @@ export class GanttView extends ItemView {
         if (!plan.pages.some((p) => p.rows.length)) return void new Notice(tr().workPlanEmpty);
         // the deck library loads only when a deck is made, so it costs nothing at startup
         const { workPlanPptx } = await import("./workplan-pptx");
-        const path = await this.app.fileManager.getAvailablePathForAttachment(`${board} ${period.start.slice(0, 7)}.pptx`.replace(/[\\/:*?"<>|]/g, "-"), "/");
+        const path = await this.app.fileManager.getAvailablePathForAttachment(`${board} תוכנית עבודה ${periodFile(period)}.pptx`.replace(/[\\/:*?"<>|]/g, "-"), "/");
         const file = await this.app.vault.createBinary(path, await workPlanPptx(plan));
         try {
           const text = snapshotText({kind:"task-gantt/plan-snapshot",version:1,board,folder:this.folder,period,
@@ -1986,9 +1991,9 @@ export class GanttView extends ItemView {
         const s=this.plugin.settings, today=this.today(), board=folder.split("/").pop() || tr().vaultRoot;
         const folderColors=[...new Set(this.tasks.map(t=>t.groups[0]).filter(Boolean))].map(name=>({name,color:this.folderColor(name)}));
         const settings={...s,folderColors};
-        const report=compare(choice.snapshot,this.tasks.filter(t=>!this.disabled.has(t.path)),{period:choice.period,today,settings,board,snapshotPath:choice.path});
+        const report=compare(choice.snapshot,this.tasks.filter(t=>!this.disabled.has(t.path)),{period:choice.period,today,settings,board,snapshotPath:choice.path,renames:readRenames(this.app.loadLocalStorage(RENAMES_KEY))});
         const plan=buildActualPlan(report,settings,today);
-        const path=await this.app.fileManager.getAvailablePathForAttachment((board+" ביצוע מול תכנון "+choice.period.start+".pptx").replace(/[\\/:*?"<>|]/g,"-"),"/");
+        const path=await this.app.fileManager.getAvailablePathForAttachment((board+" ביצוע מול תכנון "+periodFile(choice.period)+(choice.snapshot ? "" : " ללא תוכנית")+".pptx").replace(/[\\/:*?"<>|]/g,"-"),"/");
         const {workPlanPptx}=await import("./workplan-pptx");
         const deck=await this.app.vault.createBinary(path,await workPlanPptx(plan,report));
         try { await this.createSibling(deck.path,".md",factsNote(report)); }
@@ -1999,7 +2004,7 @@ export class GanttView extends ItemView {
     })();
     if (shown) return run(shown);
     const choices: {snapshot: Snapshot|null; path?:string; period: PlanPeriod; label:string}[] = (await this.savedPlans()).map(({snapshot,path})=>
-      ({snapshot,path,period:snapshot.period,label:[snapshot.period.label,snapshot.board,snapshot.exported,path].join(" · ")}));
+      ({snapshot,path,period:snapshot.period,label:[snapshot.period.label,snapshot.board,"תוכנית מיום "+snapshot.exported.slice(0,10),path].join(" · ")}));
     for(const period of planPeriods(this.today(),-1)) choices.push({snapshot:null,period,label:period.label+" · ללא תמונת תוכנית"});
     new PickModal(this.app,choices,(c)=>c.label,"Choose a plan to compare",(c)=>run(c)).open();
   }

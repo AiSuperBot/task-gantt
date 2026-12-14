@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import JSZip from "jszip";
-import { buildActualPlan, compare, factsNote, planTask } from "./actual.mjs";
-import { buildWorkPlan, planPeriods } from "./workplan.mjs";
+import { addRename, buildActualPlan, compare, factsNote, followRenames, planTask, readRenames, reportTables, summaryCaption } from "./actual.mjs";
+import { buildWorkPlan, periodFile, planPeriods } from "./workplan.mjs";
 import { workPlanPptx } from "./workplan-pptx.mjs";
 import { dayIndex } from "./timeline.mjs";
 
@@ -139,4 +139,103 @@ assert.ok(slides[0].includes("ביצוע מול תכנון") && slides[0].includ
 const allSlides = slides.join("\n");
 for (const expected of ["✓", "←", "✗", "+", current[2].deviation, "חסרה סיבה"]) assert.ok(allSlides.includes(expected), expected);
 assert.ok(allSlides.includes('rtl="1"'));
+assert.equal(slides.length, actualPlan.pages.length + 2, "no slide for work done outside the plan when there is none");
+assert.ok(slides[0].includes("רבעון 4 · 2026 · תוכנית מיום 2026-10-01"), "the summary names the period and the plan's date");
+
+{
+  // work finished in the period that the plan didn't have: a recorded done date in the period, whatever its dates
+  const planned = task("מתוכנן");
+  const cur = [
+    { ...planned, status: "done", completed: "2026-12-09" },
+    task("בלי תאריכים", { start: undefined, end: undefined, status: "done", completed: "2026-11-03" }),
+    task("תאריכים ברבעון קודם", { start: "2026-08-02", end: "2026-08-20", status: "done", completed: "2026-10-04" }),
+    task("משותף", { assignees: ["דנה", "רון"], status: "done", completed: "2026-12-02" }),
+    task("בלי תאריך סיום", { status: "done" }), // finished with no recorded date: added, flagged
+    task("בלי תאריך סיום מחוץ", { start: "2026-08-02", end: "2026-08-20", status: "done" }), // nothing in the period
+    task("הושלם אחרי התקופה", { end: "2026-12-30", status: "done", completed: "2027-01-03" }),
+    task("הושלם לפני התקופה", { start: "2026-08-02", end: "2026-08-20", status: "done", completed: "2026-09-30" }),
+    task("נוסף פתוח"),
+    task("בוטל", { status: "drop", completed: "2026-11-01" }),
+  ];
+  const r = compareSets([planned], cur);
+  const by = n => r.rows.find(x => x.name === n)?.outcome;
+  assert.deepEqual(["בלי תאריכים", "תאריכים ברבעון קודם", "משותף", "בלי תאריך סיום", "הושלם אחרי התקופה", "נוסף פתוח"].map(by), ["extra", "extra", "extra", "added", "added", "added"]);
+  assert.deepEqual(["בלי תאריך סיום מחוץ", "הושלם לפני התקופה", "בוטל"].map(by), [undefined, undefined, undefined], "nothing of it in the period, or cancelled");
+  assert.ok(r.rows.find(x => x.name === "בלי תאריך סיום").flags.includes("no done date"));
+  assert.deepEqual([r.total.extra, r.total.added, r.total.planned, r.total.onTime, r.total.percent], [3, 3, 1, 1, 100], "a shared task counts once in the total; the plan's % is the plan's alone");
+  assert.deepEqual(["דנה", "רון"].map(p => r.summary.find(s => s.person === p).extra), [3, 1], "and once for each of its people");
+  const tables = reportTables(r);
+  assert.deepEqual(tables.summary[0].slice(-3), ["נוסף", "בוצע ולא תוכנן", "אחוז בזמן"]);
+  assert.ok(tables.summary[0].includes("ירד מהתוכנית"));
+  assert.ok(!tables.deviations.some(row => ["בלי תאריכים", "תאריכים ברבעון קודם", "משותף"].includes(row[0])), "finished extra work isn't repeated as a deviation");
+  assert.equal(tables.deviations.find(row => row[0] === "נוסף פתוח")[6], "—", "added work has no slip to explain");
+  assert.equal(tables.deviations.find(row => row[0] === "בלי תאריך סיום")[5], "נוסף (חסר תאריך סיום)");
+  assert.deepEqual(tables.extra, [["משימה", "אחראי", "תאריך סיום"], ["תאריכים ברבעון קודם", "דנה", "2026-10-04"], ["בלי תאריכים", "דנה", "2026-11-03"], ["משותף", "דנה, רון", "2026-12-02"]]);
+  const facts = factsNote(r);
+  for (const expected of ["period_start: 2026-10-01", "period_end: 2026-12-31", "plan_date: 2026-10-01", 'board: "מוקד"', "## בוצע ולא תוכנן", "| משותף | דנה, רון | 2026-12-02 |"]) assert.ok(facts.includes(expected), expected);
+  assert.ok(!factsNote(compareSets([planned], [cur[0]])).includes("## בוצע ולא תוכנן"), "no section when there is none");
+  // on the Gantt: at its dates when they are in the period, else on the day it was finished
+  const drawn = boxes(buildActualPlan(r, settings, today)).map(b => b.path);
+  for (const n of ["בלי תאריכים", "תאריכים ברבעון קודם", "משותף"]) assert.ok(drawn.includes(cur.find(t => t.name === n).path), n);
+  const deck = await JSZip.loadAsync(await workPlanPptx(buildActualPlan(r, settings, today), r));
+  const pages = Object.keys(deck.files).filter(p => /^ppt\/slides\/slide\d+\.xml$/.test(p)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const last = await deck.file(pages[pages.length - 1]).async("string");
+  assert.ok(last.includes("בוצע ולא תוכנן") && last.includes("תאריכים ברבעון קודם") && last.includes("2026-10-04"), "its own slide, last");
+  const cell = last.slice(0, last.indexOf("<a:t>דנה, רון</a:t>"));
+  assert.ok(cell.slice(cell.lastIndexOf("<a:rPr")).includes('lang="he-IL"'), "a Hebrew cell says so, or PowerPoint puts its comma on the wrong side");
+  // without a saved plan nothing is known to be outside it: no such work, no dropped or added columns, and the deck says why
+  const none = compare(null, cur, options);
+  assert.ok(!none.rows.some(x => x.outcome === "extra" || x.outcome === "added" || x.outcome === "dropped"));
+  assert.ok(!["ירד מהתוכנית", "נוסף", "בוצע ולא תוכנן"].some(k => reportTables(none).summary[0].includes(k)));
+  assert.ok(summaryCaption(none).startsWith("רבעון 4 · 2026 · התוכנית המקורית אינה זמינה") && summaryCaption(none).includes("אי אפשר לזהות בוודאות עבודה שלא תוכננה"));
+  assert.ok(factsNote(none).includes("plan_date: null") && factsNote(none).includes("התוכנית המקורית אינה זמינה"));
+  assert.deepEqual(reportTables(none).extra.length, 1);
+}
+{
+  // a planned task renamed after the plan was saved is the same task (this computer saw the rename); one renamed before isn't moved again
+  const old = task("שם ישן");
+  const renamed = { ...old, name: "שם חדש", path: "Team/מוקד/שם חדש.md", status: "done", completed: "2026-12-09" };
+  const seen = compare(snapshotOf([old]), [renamed], { ...options, renames: [{ from: old.path, to: renamed.path, at: "2026-11-01T08:00:00.000Z" }] });
+  assert.deepEqual(seen.rows.map(x => [x.outcome, x.match]), [["onTime", "renamed"]]);
+  assert.ok(!factsNote(seen).includes("התאמות לא ודאיות") && factsNote(seen).includes(old.path + " · בזמן · דנה · הושלם 2026-12-09 · " + renamed.path), "a known rename is certain, and its new path is given");
+  const earlier = compare(snapshotOf([old]), [renamed], { ...options, renames: [{ from: old.path, to: renamed.path, at: "2026-09-01T08:00:00.000Z" }] });
+  assert.deepEqual(earlier.rows.map(x => x.outcome), ["dropped", "extra"], "a rename before the plan was saved isn't applied");
+  // a folder's rename moves what is under it, and renames follow one another
+  const chain = [{ from: "Team/מוקד/תת", to: "Team/מוקד/אחר", at: "2026-11-01T00:00:00.000Z" }, { from: "Team/מוקד/אחר/משימה.md", to: "Team/מוקד/אחר/משימה 2.md", at: "2026-11-02T00:00:00.000Z" }];
+  assert.equal(followRenames("Team/מוקד/תת/משימה.md", chain, "2026-10-01"), "Team/מוקד/אחר/משימה 2.md");
+  assert.equal(followRenames("Team/מוקד/תתים/משימה.md", chain, "2026-10-01"), "Team/מוקד/תתים/משימה.md", "a folder whose name only starts the same stays");
+  // found by its name alone: matched, and flagged for the lead to check
+  const elsewhere = { ...old, groups: ["אחר"], path: "Team/אחר/שם ישן.md" };
+  const guessed = compareSets([old], [elsewhere]);
+  assert.deepEqual(guessed.rows.map(x => x.match), ["name"]);
+  assert.ok(factsNote(guessed).includes("## התאמות לא ודאיות\n- " + old.path + " → " + elsewhere.path));
+  assert.deepEqual(compareSets([old], [old]).rows.map(x => x.match), ["path"]);
+  assert.deepEqual(readRenames([{ from: "a", to: "b", at: "x" }, { from: 1 }, null]), [{ from: "a", to: "b", at: "x" }]);
+  assert.deepEqual(readRenames("junk"), []);
+}
+{
+  // a folder's rename is kept once, whatever Obsidian reports under it (folders too); a later move that only looks like it is kept
+  const at = "2026-12-14T08:00:01.000Z", later = "2026-12-14T09:00:00.000Z";
+  let list = [];
+  for (const [from, to] of [["Team", "T2"], ["Team/P1", "T2/P1"], ["Team/x.md", "T2/x.md"], ["Team/P1/late.md", "T2/P1/late.md"]]) list = addRename(list, from, to, at);
+  assert.deepEqual(list.map(r => r.from), ["Team"]);
+  assert.equal(addRename(addRename([], "A", "B", at), "A/x.md", "B/x.md", later).length, 2);
+  assert.equal(addRename(Array.from({ length: 2000 }, (_, i) => ({ from: "a" + i, to: "b" + i, at })), "c", "d", later).length, 2000, "the latest 2000");
+  // the plan's גרסה was deleted and גרסה 2 renamed onto its path: the note there now is גרסה 2, and גרסה is gone
+  const v1 = task("גרסה"), v2 = task("גרסה 2");
+  const swapped = compare(snapshotOf([v1, v2]), [{ ...v2, name: "גרסה", path: v1.path }], { ...options, renames: [{ from: v2.path, to: v1.path, at: later }] });
+  assert.deepEqual(swapped.rows.map(x => [x.name, x.outcome, x.match]), [["גרסה", "dropped", undefined], ["גרסה 2", "open", "renamed"]]);
+  // a task renamed since the plan and a new one at its old path: each keeps its own mark on the Gantt
+  const report = task("דוח");
+  const renamedReport = { ...report, name: "דוח ישן", path: "Team/מוקד/דוח ישן.md", status: "done", completed: "2026-12-09" };
+  const both = compare(snapshotOf([report]), [renamedReport, { ...report, status: "done", completed: "2026-12-11" }], { ...options, renames: [{ from: report.path, to: renamedReport.path, at: later }] });
+  assert.deepEqual(both.rows.map(x => x.outcome), ["onTime", "extra"]);
+  const legend = buildActualPlan(both, settings, today).legend.map(l => l.text);
+  assert.ok(legend.includes("✓ בזמן") && legend.includes("+✓ בוצע ולא תוכנן"), "both marks reach the legend");
+  // work outside the plan finished before the period began isn't this period's
+  assert.ok(!compareSets([task("מתוכנן")], [task("הושלם מוקדם", { status: "done", completed: "2026-09-20" })]).rows.some(x => x.name === "הושלם מוקדם"));
+}
+// file names tell a quarter from a half that starts the same month
+const july = planPeriods(dayIndex("2026-07-10"));
+assert.deepEqual([periodFile(july[0]), periodFile(july[2])], ["רבעון 3 2026", "חציון 2 2026"]);
 console.log("Passed plan-versus-actual matching, workdays, outcomes, table and rendered deck content.");
