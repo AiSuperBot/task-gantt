@@ -135,10 +135,14 @@ export class AiView extends ItemView {
           this.chat.length = mark;
           return this.note(tr().aiNoAnswer);
         }
+        // some servers leave ids out (some calls, or all): the answer must name the call it answers, and no other call in the chat may
+        // share it (a kept proposal's call stays in the chat across questions), whatever ids the server gave the others
+        const taken = new Set(this.chat.flatMap((m) => (m.tool_calls ?? []).map((c) => c.id)));
         for (const call of reply.tool_calls) {
-          // some servers leave ids out; the answer must name the call it answers, and no other call in the chat may share it (a kept
-          // proposal's call stays in the chat across questions)
-          call.id ??= `call_${++this.calls}`;
+          while (!call.id) {
+            const id = `call_${++this.calls}`;
+            if (!taken.has(id)) taken.add((call.id = id));
+          }
           // every call gets its answer, an error included: a call left unanswered makes a server refuse the rest of the chat
           const out = await runTool(call.function.name, call.function.arguments, b).catch((e: unknown) => ({ content: `Error: ${e instanceof Error ? e.message : String(e)}`, proposal: undefined }));
           const answer: Msg = { role: "tool", tool_call_id: call.id, content: out.content };
