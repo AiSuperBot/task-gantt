@@ -192,10 +192,12 @@ interface Handles {
 // a date's weekday in the UI language ("Fri")
 const weekdayOf = (iso: string): string => dateFormat({ weekday: "short" }).format(new Date(`${iso}T00:00:00Z`));
 
-// a period's months in the UI language ("Oct – Dec 2026"); the label it carries is in the work plan deck's words
-const periodName = (p: { start: string; end: string }): string => {
-  const month = (iso: string, year: boolean) => dateFormat(year ? { month: "short", year: "numeric" } : { month: "short" }).format(new Date(`${iso}T00:00:00Z`));
-  return `${month(p.start, p.start.slice(0, 4) !== p.end.slice(0, 4))} – ${month(p.end, true)}`;
+// a quarter or a half in the UI language ("Quarter 4, 2026 (Oct–Dec)"); the label a period carries is in the work plan deck's words
+const periodName = (p: PlanPeriod): string => {
+  const [s, e] = [new Date(`${p.start}T00:00:00Z`), new Date(`${p.end}T00:00:00Z`)];
+  const months = e.getUTCMonth() - s.getUTCMonth() + 1;
+  const mon = dateFormat({ month: "short" });
+  return tr().workPlanPeriod(months === 3, Math.floor(s.getUTCMonth() / months) + 1, s.getUTCFullYear(), `${mon.format(s)}–${mon.format(e)}`);
 };
 
 // a field saved once, on leaving it or Enter, when its value differs from the one it had on focus (time and number fields fire change
@@ -1942,13 +1944,7 @@ export class GanttView extends ItemView {
   // the work plan (ת"ע) as a PowerPoint deck for a quarter or a half (this or the next), saved where attachments go. The deck uses the
   // board's own project colours, so it matches the board
   exportWorkPlan(): void {
-    const mon = dateFormat({ month: "short" });
-    const label = (p: PlanPeriod) => {
-      const [s, e] = [new Date(dayIndex(p.start) * 86_400_000), new Date(dayIndex(p.end) * 86_400_000)];
-      const months = e.getUTCMonth() - s.getUTCMonth() + 1;
-      return tr().workPlanPeriod(months === 3, Math.floor(s.getUTCMonth() / months) + 1, s.getUTCFullYear(), `${mon.format(s)}–${mon.format(e)}`);
-    };
-    new PickModal(this.app, planPeriods(this.today()), label, tr().workPlanPick, (period) => void (async () => {
+    new PickModal(this.app, planPeriods(this.today()), periodName, tr().workPlanPick, (period) => void (async () => {
       try {
         const s = this.plugin.settings;
         const board = this.folder ? this.folder.split("/").pop()! : tr().vaultRoot;
