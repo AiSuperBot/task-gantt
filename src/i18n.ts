@@ -180,6 +180,7 @@ const STRINGS = {
   doneLate: (d: string, n: number) => `done ${d}, ${n} ${n === 1 ? "workday" : "workdays"} late`, // "done Mon 14 Dec, 7 workdays late"
   workdaysLate: (n: number) => `${n} ${n === 1 ? "workday" : "workdays"} late`, // a finished line in the report
   blockerAsk: "What is it waiting for?", // the blocker field's placeholder and label
+  stillHeld: (steps: string, n: number) => `Still held up on ${n === 1 ? "a step" : `${n} steps`}: ${steps}. Tick ${n === 1 ? "it" : "each"} once it clears.`, // a Kanban task left a blocked status with steps still in its Blocked lane
   attDependency: (p: string) => `Waits on ${p}: the dates break the dependency`,
   attResume: (n: string) => `Ready to resume (finished: ${n})`,
   attSubtask: (n: string, r: string) => `Subtask ${n}: ${r}`,
@@ -238,6 +239,7 @@ const STRINGS = {
   reportConfluence: "Confluence",
   reportConfluenceHow: "In the Confluence editor, click where the report goes (inside your macro), press Ctrl+Shift+D, paste and choose Insert.",
   reportCopiedConfluence: "Copied for Confluence. In the editor: Ctrl+Shift+D, paste, Insert.",
+  reportNoTemplate: (path: string) => `No note at "${path}" (Team lead tools → Confluence page template): the Confluence copy is the standard report.`,
   reportSave: (f: string) => `Save to ⁨${f}⁩`,
   reportLang: "Words", // the choice of the report's words (the interface stays English)
   reportLangEn: "English",
@@ -343,6 +345,8 @@ const STRINGS = {
   setLeadDesc: "The status report (with a Report button), Insights, the work plan and plan vs actual decks, the plan assistant and the quiet mark. Off, none of them shows. Kept on this computer only, so settings copied to the team never turn them on.",
   setReportFolderName: "Reports folder",
   setReportFolderDesc: "Where Save puts each status report, as a dated note. Use a folder only you and your manager share, such as a Vault Rooms room of the two of you.",
+  setConfluencePageName: "Confluence page template",
+  setConfluencePageDesc: "Optional. A note holding your team's own report page as Confluence wiki markup with $fields (the note's first code block). Each copy for Confluence is then that page, filled from the board; without one it is the standard report. The README lists the fields.",
   setConfluenceName: "Confluence macro",
   setConfluenceDesc: "Optional. The name of the macro your report sits in on its Confluence page (a right-to-left text macro, say), as its wiki markup writes it. Each copy for Confluence is then wrapped in it, so it pastes anywhere in one step.",
   // the plan assistant (an AI chat on the team's own server)

@@ -22,6 +22,8 @@ export interface AiBoard {
   hebrew?: boolean; // the request is in Hebrew: dates in words come in Hebrew, and its status words are named
   attention: (t: Task) => string[]; // a task's warnings in words (urgent, overdue, …)
   modifiedDay?: (path: string) => number | undefined;
+  steps?: (t: Task) => { card?: string; stuck: string[] } | undefined; // a Kanban task's step being worked on (else the next one) and its steps held up
+  begun?: (t: Task) => boolean; // its status is past the not-started ones (a Kanban task's steps count, as on the board)
   read: (path: string) => Promise<string>; // a task note's text
   similar?: (query: string, texts: string[]) => Promise<number[] | null>; // each text's closeness in meaning (0 to 1), with embeddings set
 }
@@ -421,7 +423,8 @@ function row(b: AiBoard, t: Task): Record<string, unknown> {
   if (t.progress) r.progress = `${t.progress}%`;
   if (t.deviation) r.deviation = t.deviation;
   if (t.extensions) Object.assign(r, { planned_due: t.planned, due_extended: t.extensions }); // so "what keeps slipping?" has an answer
-  if (t.blocker) r.blocker = t.blocker;
+  const held = t.blocker ?? (b.steps?.(t)?.stuck.join(", ") || undefined); // a Kanban task's reason is its steps held up
+  if (held) r.blocker = held;
   const att = b.attention(t);
   if (att.length) r.attention = att;
   if (waits.length) r.waits_on = waits;
@@ -494,6 +497,7 @@ export async function taskFacts(b: AiBoard, t: Task, note = true) {
   const modified = b.modifiedDay?.(t.path);
   return {
     path: t.path, status_group: statusGroupOf(b.statuses,t.status) ?? "active", completed: t.completed,
+    started: ["completed", "cancelled"].includes(statusGroupOf(b.statuses,t.status) ?? "") ? undefined : b.begun?.(t), // open work under way (true) or still to start (false)
     modified_workdays_ago: modified === undefined ? undefined : workdaysBetween(modified+1,b.today,b.opts.cal),
     ...row(b, t),
     kind: t.kind,
@@ -505,6 +509,9 @@ export async function taskFacts(b: AiBoard, t: Task, note = true) {
     waits_on: t.deps.map((d) => ({ task: name(d.path), link: d.type })), // apart, so a reason copied from here reads "DB Adapter", not "DB Adapter (FS)"
     waited_on_by: b.tasks.filter((x) => x.deps.some((d) => d.path === t.path)).map((x) => x.name),
     steps: t.cards ? `${t.cards.done} of ${t.cards.total} done` : undefined,
+    // read from the whole board, so nobody has to find them in the note's text (which is cut short below)
+    current_step: b.steps?.(t)?.card,
+    blocked_steps: b.steps?.(t)?.stuck.length ? b.steps(t)!.stuck : undefined,
     note: body.slice(0,1200) || undefined,
   };
 }
@@ -561,14 +568,14 @@ export function planChanges(b: AiBoard, raw: unknown): { edits: Edit[]; errors: 
         set("status", t.status, s.id);
         status = s;
         // blocked work says what it waits for, as the board asks when a card is dropped on Blocked; a rule in the prompt alone is not kept
-        if (s.group === "deferred" && !(cBlocker ?? t.blocker)) errors.push(`${t.name}: to make it ${s.label}, give what it waits for (blocker). If the user did not say, ask them.`);
+        if (s.group === "deferred" && !(cBlocker ?? t.blocker) && !t.stuck) errors.push(`${t.name}: to make it ${s.label}, give what it waits for (blocker). If the user did not say, ask them.`);
       }
     }
     if (Array.isArray(c.assignees) && c.assignees.length) {
       const people = (c.assignees as unknown[]).map((x) => String(x).trim()).filter(Boolean);
       if (people.length && people.join("\n") !== t.assignees.map(linkLabel).join("\n")) set("assignees", t.assignees.map(linkLabel), people);
     }
-    if (cBlocker && cBlocker !== (t.blocker ?? "")) {
+    if (cBlocker && cBlocker !== (t.blocker ?? "") && cBlocker !== (b.steps?.(t)?.stuck.join(", ") ?? "") && !b.steps?.(t)?.stuck.includes(cBlocker)) {
       // only blocked work waits for something: the reason is cleared when a task leaves that status, so it belongs with it
       const blocked = b.statuses.filter((x) => x.group === "deferred").map((x) => x.label).join(" or ");
       if (status?.group === "deferred") set("blocker", t.blocker, cBlocker);

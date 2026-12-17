@@ -82,6 +82,10 @@ _Avoid_: Label, Category, Keyword
 
 **Step line** — what a task's card says it stands on, in words: *Now · step*, *Next · step*, or *Waiting · what for* when the whole task waits (a blocked status, or no step left that isn't held up). One step held up while another can be taken shows the next one.
 
+**Held-up step** — an open card in the lane of a Kanban task named like a Deferred status (Blocked). It is what the task waits for: typed on the board or answered in the details (*What is it waiting for?* adds it as a card there), it flags the task Blocked and is named as the reason on its card, in the details and in the report. A plain note, or a board without such a lane, keeps the reason in its `blocker` property instead.
+
+**Page template** — a note whose first code block is a team's own Confluence report page in wiki markup, with `$fields` the report fills (a value, a list's rows, lines kept only while something is there). Named per computer under the team lead tools; the Confluence copy is then that page instead of the standard report.
+
 **Update** (status line) — a line in a task's note that starts with a date: what moved, what is next, what blocks. The details' Update field adds one dated today on top of the note's Status section; the newest shows on the task's card in People and under the field. Plain notes only: a Kanban task's steps are its update (ticked = what moved, the current step = next, a step in Blocked = the blocker), and any change to them is news.
 
 **Steps** — a Kanban task's cards. They say where the task stands, so its people don't set a status as well: it **reads as started** from the first ticked or moved step (worked out on every computer, never written; `noteStatus` keeps what the note holds), a step in a lane named like a Deferred status makes it **Blocked** for attention with the step as the reason (`stuck`), and with every step ticked it is **ready**: one click on Mark as Done closes it (a person closes a task, ticks don't).

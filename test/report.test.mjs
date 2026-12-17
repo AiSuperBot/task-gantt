@@ -1,5 +1,5 @@
 // Tests for the status report: what changed since the last one, and its Markdown and Confluence forms
-import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt, plainHeadline } from "./report.mjs";
+import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt, plainHeadline, fillPage, pageTemplate, wikiLozenge, copyOf, pagePictures, wikiImage } from "./report.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -127,20 +127,26 @@ check("md: no changes, no title → only the counts line", reportMarkdown({ ...d
 check("md: a headline without a health is plain", reportMarkdown({ title: "T", headline: ["a", "b"], sections: [] }) === "## T\n\na\nb\n");
 const none = { title: "What I need from you:", text: "nothing this time." };
 check("md: nothing asked is said in a line; asks, when there are any, take its place", reportMarkdown({ title: "T", headline: [], asksNone: none, sections: [] }) === "## T\n\n**What I need from you:** nothing this time.\n" && !reportMarkdown({ ...doc, asksNone: none }).includes("nothing this time"));
-check("wiki: nothing asked is said in a line", reportWiki({ title: "T", headline: [], asksNone: none, sections: [] }).includes(`\n*${FSI}What I need from you:${PDI}* ${FSI}nothing this time.${PDI}\n`));
+check("wiki: nothing asked is said in a line", reportWiki({ title: "T", headline: [], asksNone: none, sections: [] }).includes(`\n*${FSI}What I need from you&#58;${PDI}* ${FSI}nothing this time.${PDI}\n`));
 
 // ── Confluence wiki markup ──
 const w = reportWiki(doc);
 check("wiki: the title as h2", w.startsWith(`h2. ${FSI}Team · Thu 3 Dec${PDI}\n`));
 check("wiki: the health as a panel of its colour, the headline inside", w.includes(`{note:title=At risk · was On track}\n${FSI}Vendor slip moves Data migration a week.${PDI}\n{note}`));
-check("wiki: what changed in an Expand macro under the counts", w.includes(`*${FSI}Since Thu 26 Nov:${PDI}* ${FSI}2 done · 1 new problem${PDI}\n{expand:title=What changed since Thu 26 Nov (2)}\n*${FSI}New problems${PDI}*\n* ${FSI}Login API`) && w.includes("\n{expand}\n"));
-check("wiki: a table with a header row, and a status lozenge for new", w.includes(`||${FSI}Task${PDI}||${FSI}Assignee${PDI}||${FSI}Attention${PDI}||`) && w.includes(`|${FSI}Login API${PDI} {status:title=new}|${FSI}Dana${PDI}|${FSI}Blocked: a\\|b${PDI}|`));
+check("wiki: what changed in an Expand macro under the counts", w.includes(`*${FSI}Since Thu 26 Nov&#58;${PDI}* ${FSI}2 done · 1 new problem${PDI}\n{expand:title=What changed since Thu 26 Nov (2)}\n*${FSI}New problems${PDI}*\n* ${FSI}Login API`) && w.includes("\n{expand}\n"));
+check("wiki: a table with a header row, and a status lozenge for new", w.includes(`||${FSI}Task${PDI}||${FSI}Assignee${PDI}||${FSI}Attention${PDI}||`) && w.includes(`|${FSI}Login API${PDI} {status:title=new}|${FSI}Dana${PDI}|${FSI}Blocked&#58; a&#124;b${PDI}|`));
 check("wiki: lists as * items", w.includes(`* ${FSI}DB adapter — Ben · 4/7 steps${PDI}`));
 check("wiki: wrapped in a macro when one is named", reportWiki(doc, "rtl").startsWith("{rtl}\nh2.") && reportWiki(doc, "rtl").endsWith("{rtl}\n"));
 check("wiki: a bad macro name wraps nothing", reportWiki(doc, "rtl}{x").startsWith("h2.") && !validMacro("") && validMacro("hebrew-text"));
-check("wikiText escapes markup characters", wikiText("{x} [y] *b* _i_ +u+ ^s^ ~t~ !img!") === `${FSI}\\{x\\} \\[y\\] \\*b\\* \\_i\\_ \\+u\\+ \\^s\\^ \\~t\\~ \\!img\\!${PDI}`);
-check("wikiText: a hyphen inside a word stays, one at a word's edge is escaped", wikiText("re-run 2026-12-03 -x- a - b") === `${FSI}re-run 2026-12-03 \\-x\\- a - b${PDI}`);
-check("wikiText: a backslash can't become a line break; lines join", !wikiText("a\\\\b").includes("\\\\") && wikiText("a\nb") === `${FSI}a b${PDI}`);
+// what Confluence reads back from wikiText: the references as their characters, a link as its address
+const shown = (s) => wikiText(s).slice(1, -1).replace(/\[(https?:[^\]]+)\]/g, "$1").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
+const hard = "{x} [y] |z| *b* _i_ +u+ ^s^ ~t~ !img! -x- a - b (i) :) :D ??c?? a&b &#124; C:\\dir\\\\f 10:30";
+check("wikiText: no character is left for wiki markup to read, and the words come back as written", !/[\\{}[\]|*_+^~!?():-]/.test(wikiText(hard)) && shown(hard) === hard);
+check("wikiText: a character is written as its reference", wikiText("[x] a|b") === `${FSI}&#91;x&#93; a&#124;b${PDI}`);
+check("wikiText: a web address stays whole as a link, without the full stop after it", wikiText("see https://git.example/team/app/-/merge_requests/12?a=1&b=x_y. Then (https://x.example/a)") === `${FSI}see [https://git.example/team/app/-/merge_requests/12?a=1&b=x_y]. Then &#40;[https://x.example/a]&#41;${PDI}`);
+check("wikiText: an address ends before the mark that closes a name, a bracket opened before it, a quote after it", wikiText(`ask ${FSI}see https://git.example/a/-/merge_requests/12${PDI} now`) === `${FSI}ask ${FSI}see [https://git.example/a/-/merge_requests/12]${PDI} now${PDI}` && shown("(https://x.example/a). 'https://x.example/b'") === "(https://x.example/a). 'https://x.example/b'" && wikiText("(https://x.example/a).").includes("[https://x.example/a]"));
+check("wikiText: an address with its own brackets stays whole, and a bare scheme is no address", wikiText("https://en.example/Foo_(bar)") === `${FSI}[https://en.example/Foo_(bar)]${PDI}` && !wikiText("see http://.").includes("["));
+check("wikiText: lines join", wikiText("a\nb") === `${FSI}a b${PDI}`);
 check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health: { kind: "onTrack", label: "a|b}c=d" } }).includes("{tip:title=a b c d}"));
 
 // ── the weekly briefing: the order a manager reads, asks to tick off, and what is carried to the next one ──
@@ -209,9 +215,44 @@ check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health
   const kinds = Object.fromEntries(diffShots(before, worse, cal).list.map((c) => [c.path.split("/").pop(), c.kind]));
   check("blocked as well, while it stays overdue, is a new problem", kinds["Plan.md"] === "problem");
   check("a blocker that is another now, while it stays overdue, is a new problem", kinds["Vendor.md"] === "problem");
+  // a held-up step of a Kanban task is its blocker: another step held up is news, a report kept from before steps were named is not
+  const steps = (blocker) => ({ day: "2026-12-03", tasks: [t("Plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], ...(blocker ? { blocker } : {}) })] });
+  // a Kanban task's steps held up, by name: only one the earlier report didn't name is news
+  const held = (names, blocker) => ({ day: "2026-12-03", tasks: [t("Plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], ...(names ? { held: names } : {}), ...(blocker ? { blocker } : {}) })] });
+  const news = (a, b) => diffShots({ ...a, day: "2026-11-26" }, b, cal).list.filter((c) => c.kind === "problem").length;
+  check("another step held up is a new problem; one that cleared, or the same ones in another order, is not", news(held(["review"]), held(["review", "vendor"])) === 1 && news(held(["review", "vendor"]), held(["vendor"])) === 0 && news(held(["a", "b"]), held(["b", "a"])) === 0);
+  check("a report kept from before steps were named, and a written reason moved into the steps, are no news", news(held(), held(["vendor"])) === 0 && news(held(["legal"], "vendor"), held(["legal", "vendor"])) === 0);
+  check("the reports kept still read with the steps in them, and without", readShots([held(["a"])])[0].tasks[1].held[0] === "a" && readShots([{ ...held(), tasks: [{ ...held().tasks[0], held: "x" }] }])[0].tasks.length === 0);
+  check("a reason first written, or cleared, while it stays blocked is no new problem", diffShots(steps(""), steps("budget"), cal).list.length === 0 && diffShots(before, steps(""), cal).list.length === 0);
   const same = { day: "2026-12-03", tasks: [t("Plan", { path: "Team/Ops/Plan.md", end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })] };
   check("the same problems with the same blocker are no news", diffShots(before, same, cal).list.length === 0);
 }
+
+// ── a page of the team's own: a template with $fields, filled from the report's facts ──
+{
+  const data = {
+    values: { health: "At risk", panel: "note", headline: wikiText("Build server is late"), since: "", sprint: wikiText("Sprint 5 [beta]") },
+    lists: { ask: [{ text: wikiText("Approve the window"), since: "" }, { text: wikiText("Pick a stand-in"), since: wikiText("3 Dec") }], change: [], person: [{ name: wikiText("Dana"), now: "" }] },
+  };
+  const fill = (t) => fillPage(t, data);
+  check("page: a value goes where its field is, and an unknown field stays as written", fill("*$health* costs $5, $nothing and $ask") === "*At risk* costs $5, $nothing and $ask");
+  check("page: a line with a list's fields comes once per item", fill("||Ask||Since||\n|$ask.text|$ask.since|") === `||Ask||Since||\n|${wikiText("Approve the window")}| |\n|${wikiText("Pick a stand-in")}|${wikiText("3 Dec")}|`);
+  check("page: a field with nothing keeps its table cell, and leaves no gap elsewhere", fill("|$person.name|$person.now|$since|") === `|${wikiText("Dana")}| | |` && fill("a$since b") === "a b");
+  check("page: an empty list leaves no line, and a field of another list stays as written", fill("x\n* $change.text\ny") === "x\ny" && fill("|$ask.text|$person.name|").split("\n").every((l) => l.endsWith("|$person.name|")));
+  check("page: lines between $if and $end stay only while the value or list has something", fill("$if since\nSince $since\n$end\n$if ask\nasks\n$end\n$if change\nchanges\n$end\nend") === "asks\nend" && fill("$if health\n{$panel}\n$end") === "{note}");
+  check("page: inside a macro's braces a value is a plain parameter", fill("{expand:title=$sprint}$sprint{expand}") === `{expand:title=Sprint 5 [beta]}${wikiText("Sprint 5 [beta]")}{expand}`);
+  check("page: a field its list doesn't have stays as written, like a value's name with a full stop after it, and no built-in name is a field", fill("|$ask.txet|$ask.since|").split("\n")[0] === "|$ask.txet| |" && fill("$health.Next $constructor.x $toString") === "At risk.Next $constructor.x $toString");
+  check("page: a value is never read for fields itself", fillPage("$a $l.x", { values: { a: "$b $l.x", b: "no" }, lists: { l: [{ x: "$a" }] } }) === "$b $l.x $a");
+  check("page: the template is the note's first code block, else the note without its properties", pageTemplate("# Notes\n\n```\n{x}\n$a\n```\nmore\n```\nno\n```\n") === "{x}\n$a" && pageTemplate("---\na: 1\n---\n{x}\n") === "{x}\n" && pageTemplate("{x}") === "{x}");
+  const pics = pagePictures({ photos: { Dana: "https://wiki.example/pics/dana.png", Eli: 7, Noa: " https://x.example/a b!|c.png " }, photo_width: "64" });
+  check("page: pictures are read by name from the note's properties, with their width; what isn't an address is left out", pics.of.Dana === "https://wiki.example/pics/dana.png" && !("Eli" in pics.of) && pics.width === 64 && Object.keys(pagePictures({ photos: ["x"], photo_width: -3 }).of).length === 0 && pagePictures(undefined).width === undefined);
+  check("page: a picture is wiki markup with its width, nothing without an address, and its address can't end the markup", wikiImage(pics.of.Dana, pics.width) === "!https://wiki.example/pics/dana.png|width=64!" && wikiImage("") === "" && wikiImage(pics.of.Noa) === "!https://x.example/abc.png!");
+  check("page: a lozenge carries its colour, and its word loses what would end the macro", wikiLozenge("Done", "Green") === "{status:colour=Green|title=Done}" && wikiLozenge("a|b}c") === "{status:title=a b c}");
+}
+
+// ── a recovery copy beside its note is the same work, counted once ──
+check("copyOf: a Vault Rooms recovery copy names its note", copyOf("Plan (conflict Dana-PC 2026-12-10 1432)") === "Plan" && copyOf("Report (weekly) (your copy PC 3 2026-12-10 0905 2)") === "Report (weekly)" && copyOf("Plan (kept PC 2026-01-02 0000)") === "Plan");
+check("copyOf: any other name is no copy", [ "Plan", "Plan (draft)", "Plan (conflict)", "Plan (conflict PC 2026-12-10)", "(conflict PC 2026-12-10 1432)", "Plan (conflict PC 2026-12-10 1432) v2" ].every((n) => copyOf(n) === undefined));
 
 // ── the headline suggestion ──
 {

@@ -242,6 +242,7 @@ export const ME_KEY = "task-gantt-me";
 export const LEAD_KEY = "task-gantt-lead";
 export const REPORT_FOLDER_KEY = "task-gantt-report-folder";
 export const CONFLUENCE_KEY = "task-gantt-confluence-macro";
+export const CONFLUENCE_PAGE_KEY = "task-gantt-confluence-page"; // the note holding the team's own Confluence page as a template
 export const isLead = (app: App): boolean => app.loadLocalStorage(LEAD_KEY) === true;
 export const localText = (app: App, key: string): string => {
   const v = app.loadLocalStorage(key);
@@ -1262,6 +1263,7 @@ export class GanttSettingTab extends PluginSettingTab {
           { name: tr().setLeadName, desc: tr().setLeadDesc, render: (x) => this.ctlLead(x) },
           { name: tr().setReportFolderName, desc: tr().setReportFolderDesc, visible: () => isLead(this.plugin.app), render: (x) => this.ctlLocalText(x, REPORT_FOLDER_KEY, "Rooms/Manager/Reports", (v) => (/^\/|(^|\/)\.\.?(\/|$)|[\\:*?"<>|]/.test(v) ? "Use a folder path inside the vault, like Rooms/Manager/Reports." : "")) },
           { name: tr().setConfluenceName, desc: tr().setConfluenceDesc, visible: () => isLead(this.plugin.app), render: (x) => this.ctlLocalText(x, CONFLUENCE_KEY, "rtl", (v) => (validMacro(v) ? "" : "A macro name is letters, digits, - and _ (like rtl).")) },
+          { name: tr().setConfluencePageName, desc: tr().setConfluencePageDesc, visible: () => isLead(this.plugin.app), render: (x) => this.ctlLocalText(x, CONFLUENCE_PAGE_KEY, "Team/Confluence page.md", (v) => (/^\/|(^|\/)\.\.?(\/|$)|[\\:*?"<>|]/.test(v) ? "Use the path of a note inside the vault, like Team/Confluence page.md." : "")) },
         ],
       },
       // automatic status by date (right after the general settings, easy to find)

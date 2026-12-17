@@ -1,6 +1,6 @@
 import { type App, CachedMetadata, Component, ItemView, Keymap, Menu, MarkdownRenderer, PaneType, Platform, Scope, WorkspaceLeaf, normalizePath, setIcon, Notice, TFile, TFolder, ViewStateResult, moment } from "obsidian";
 import type GanttPlugin from "./main";
-import { CONFLUENCE_KEY, ME_KEY, REPORT_FOLDER_KEY, confirmStatusDelete, isLead, localText } from "./settings";
+import { CONFLUENCE_KEY, CONFLUENCE_PAGE_KEY, ME_KEY, REPORT_FOLDER_KEY, confirmStatusDelete, isLead, localText } from "./settings";
 import { Task, TaskKind, Row, ZoomMode, DepType, GanttViewState, Layout, VIEW_TYPE_GANTT, Filter, FilterMatch, FilterPreset, DateFilterItem, CategoryFilter, CategoryField, CategoryOp, TextFilter, TextOp, DateValue, DateOp, DateField, DateUnit, DateDir, StatusDef, StatusGroup, STATUS_GROUPS } from "./types";
 import {
   collectTasks,
@@ -51,7 +51,7 @@ import {
   writeStatusLine,
 } from "./model";
 import { autoStatusChanges, autoStatusTargets, keptBySteps, cascadeDates, depViolated, endForDuration, isWorkday, keepDurationOnStartChange, offDayGradient, parseDuration, prevWorkday, scheduleOptions, successorClosure, taskDuration, weekStart, workdaysBetween, wouldLoop } from "./schedule";
-import { stepAction } from "./steps";
+import { addBlockedStep, stepAction } from "./steps";
 import {
   DateRange,
   computeRange,
@@ -75,7 +75,7 @@ import {
 import { distinctColors, hashColor, inkOn, resolveTagColor } from "./colors";
 import { closePopovers, openPopover, paletteInto, pickColor, pickIcon } from "./popover";
 import { ConfirmModal, PickModal, ChoiceModal, ReportModal, Health, type ReportFormat, type ReportInput } from "./modals";
-import { diffShots, headlinePrompt, keepShots, lastShot, openAsks, plainHeadline, readShots, reportMarkdown, reportWiki, type Ask, type Change, type Changes, type Line, type ReportDoc, type ReportShot } from "./report";
+import { copyOf, diffShots, fillPage, pagePictures, wikiImage, type PagePictures, headlinePrompt, keepShots, lastShot, openAsks, pageTemplate, plainHeadline, readShots, reportMarkdown, reportWiki, wikiLozenge, wikiPanel, wikiText, type Ask, type Change, type Changes, type Line, type PageData, type ReportDoc, type ReportShot } from "./report";
 import { reportWords, type ReportWords } from "./report-words";
 import { causesPrompt, insights, type Insight, type Tally, type Unit } from "./insights";
 import { renderReply } from "./ai-view";
@@ -1201,10 +1201,14 @@ export class GanttView extends ItemView {
     cue.createSpan({ text: q.last ? tr().quietLabel(q.days) : tr().quietNone });
   }
 
+  // a Kanban task's steps held up in its Blocked lane, by name (without the task's own name in front)
+  private stuckOf(t: Task): string[] {
+    return (this.cardSteps.get(t.path)?.stuck ?? []).map((c) => withoutName(c, t.name));
+  }
+
   // what a whole task waits for (see filter.ts waitingFor), from its steps as read
   private waitingFor(t: Task): string | undefined {
-    const steps = this.cardSteps.get(t.path);
-    return waitingFor(t, this.plugin.settings.statuses, steps?.step.card, (steps?.stuck ?? []).map((c) => withoutName(c, t.name)).join(", "));
+    return waitingFor(t, this.plugin.settings.statuses, this.cardSteps.get(t.path)?.step.card, this.stuckOf(t).join(", "));
   }
 
   // a card (the same on the board and the team view, three lines at most): project › parent (a click opens the parent), the name, then the
@@ -1282,7 +1286,7 @@ export class GanttView extends ItemView {
     // a blocked card says what it waits for (what the daily scrum asks) and for how long (the older a blocker, the sooner it needs someone)
     // A Kanban task held up on a step names the step: its people said it by moving the card, so nobody writes it twice
     const deferred = statusGroupOf(statuses, t.status) === "deferred";
-    const stuck = isOpen(t, statuses) ? (this.cardSteps.get(t.path)?.stuck ?? []).map((c) => withoutName(c, t.name)).join(", ") : "";
+    const stuck = isOpen(t, statuses) ? this.stuckOf(t).join(", ") : "";
     // where the step line says what a whole Kanban task waits for, this line keeps only how long it has been blocked
     const said = t.kind === "kanban" && waiting !== undefined ? "" : (deferred && t.blocker) || stuck;
     const days = deferred ? this.blockedDays(t) : undefined;
@@ -1383,9 +1387,18 @@ export class GanttView extends ItemView {
     if (t.status === s.id || this.heldBySteps(t, s.id)) return;
     if (!(await this.mutate(tr().undoEdit(t.name), [t.path], () => writeStatus(this.app, t.path, this.plugin.settings, s.id, dayToStr(this.today()))))) return;
     await this.refresh();
-    if (s.group !== "deferred") return;
+    if (s.group !== "deferred") return void this.sayHeld(t, s.id);
     this.askWhy = t.path;
     await this.openDetail(t.path);
+  }
+
+  // a Kanban task taken out of a blocked status while steps of it are still held up: it keeps reading as blocked on those steps (nobody
+  // said they cleared), so the board says which, once
+  private sayHeld(was: Task, id: string | undefined): void {
+    const { statuses } = this.plugin.settings;
+    if (statusGroupOf(statuses, was.noteStatus ?? was.status) !== "deferred" || statusGroupOf(statuses, id) === "deferred") return;
+    const steps = this.stuckOf(this.tasks.find((x) => x.path === was.path) ?? was);
+    if (steps.length) new Notice(tr().stillHeld(steps.map(isolate).join(", "), steps.length));
   }
 
   // the current sprint (a note tagged #sprint whose dates hold today) in one line: its name (carrying the goal) and which workday it is; a click opens it
@@ -1409,7 +1422,7 @@ export class GanttView extends ItemView {
     if (!sprint) return undefined;
     const { statuses } = this.plugin.settings;
     const finished = (t: Task) => statusGroupOf(statuses, t.status) === "completed";
-    const inSprint = this.cardsOf(this.tasks.filter((t) => !this.disabled.has(t.path))).filter((t) => statusGroupOf(statuses, t.status) !== "cancelled" && boardWhen(t, finished(t), sprint.from, sprint.to) === "now");
+    const inSprint = this.reportTasks().filter((t) => statusGroupOf(statuses, t.status) !== "cancelled" && boardWhen(t, finished(t), sprint.from, sprint.to) === "now");
     const cal = scheduleOptions(this.plugin.settings).cal;
     return { task: sprint.task, day: Math.max(1, workdaysBetween(sprint.from, this.today(), cal)), days: workdaysBetween(sprint.from, sprint.to, cal), done: inSprint.filter(finished).length, total: inSprint.length };
   }
@@ -1421,13 +1434,14 @@ export class GanttView extends ItemView {
   // manager can act on; date clashes and interruptions are the leader's own to sort out. Written as Markdown (a note, a mail; read at a glance
   // in Obsidian) or as Confluence wiki markup
   statusReport(input: ReportInput, format: ReportFormat = "markdown", carried: Ask[] = []): string {
-    const doc = this.reportDoc(input, carried);
+    const { doc } = this.reportParts(input, carried);
     return format === "confluence" ? reportWiki(doc, localText(this.app, CONFLUENCE_KEY)) : reportMarkdown(doc);
   }
 
   // In the words of `lang` (the interface stays English, whatever happens while building). `carried`: asks still open from an earlier
-  // report, whose first day the report shows; `shot`: the board as this report sees it (one capture for what it says and what is kept)
-  private reportDoc({ health, headline, asks: needs, changes, lang }: ReportInput, carried: Ask[] = [], shot = this.reportShot(health)): ReportDoc {
+  // report, whose first day the report shows; `shot`: the board as this report sees it (one capture for what it says and what is kept).
+  // `page`: the same facts as the fields of a Confluence page template (report.ts fillPage), worked out only when asked for
+  private reportParts({ health, headline, asks: needs, changes, lang }: ReportInput, carried: Ask[] = [], shot = this.reportShot(health)): { doc: ReportDoc; page: (pictures?: PagePictures) => PageData } {
     const w = reportWords(lang);
     const { statuses, dateFormat, autoStatus } = this.plugin.settings;
     const today = this.today();
@@ -1505,7 +1519,73 @@ export class GanttView extends ItemView {
         const sum = subtaskSummary(list, statuses);
         return { cells: [isolate(p || board), `${bar(sum.done, sum.total)} ${sum.done}/${sum.total}`, w.openCounts(...openCounts(list.filter((t) => isOpen(t, statuses)), statuses, today, started))] };
       }) });
-    return doc;
+    // every value is written as Confluence wiki markup; a list is the rows of one of the page's tables
+    const page = (pictures?: PagePictures): PageData => {
+      const text = (x: string) => (x ? wikiText(x) : "");
+      const day = (d?: string) => (d ? text(date(d)) : "");
+      const lines = (xs: string[]) => xs.join(" \\\\ "); // a line break inside a table cell
+      const begun = (t: Task) => !!t.status && !notStarted.includes(t.status);
+      // the Status macro's colours: done green, under way blue, held red, not started or cancelled grey
+      const colour = (id?: string) => ({ completed: "Green", deferred: "Red", cancelled: "Grey", active: id && !notStarted.includes(id) ? "Blue" : "Grey" })[statusGroupOf(statuses, id) ?? "active"];
+      // a task's status in its own word, then what needs attention: overdue yellow, urgent red, a step held up red (a blocked status says it already)
+      const lozenges = (t: Task) => {
+        const label = statuses.find((x) => x.id === t.status)?.label ?? t.status;
+        const flags = asks(t).filter((e) => e !== "blocked" || statusGroupOf(statuses, t.status) !== "deferred")
+          .map((e) => wikiLozenge(e === "blocked" ? w.blocked : e === "overdue" ? w.overdue : w.urgent, e === "overdue" ? "Yellow" : "Red"));
+        return [label ? wikiLozenge(label, colour(t.status)) : "", ...flags].filter(Boolean).join(" ");
+      };
+      const step = (t: Task) => {
+        const card = this.cardSteps.get(t.path)?.step.card;
+        return card ? withoutName(card, t.name) : "";
+      };
+      const count = (t: Task) => (t.cards ? `${t.cards.done}/${t.cards.total}` : t.progress ? `${t.progress}%` : "");
+      const row = (t: Task): Record<string, string> => ({
+        project: text(this.projectOf(t) || board), name: text(t.name), people: text(t.assignees.map(linkLabel).join(", ")), step: text(step(t)), steps: count(t),
+        status: lozenges(t), start: day(anchorStart(t)), due: day(anchorEnd(t)), done: day(t.completed), why: text(why(t)), note: text(slip(t)),
+        remark: text(why(t) || slip(t)), tags: text(t.tags.join(", ")), new: fresh.has(t.path) ? wikiLozenge(w.isNew) : "",
+      });
+      const open = tasks.filter((t) => isOpen(t, statuses));
+      const next = open.filter((t) => !begun(t) && boardWhen(t, false, from, to) === "now").sort((a, b) => (anchorStart(a) ?? "9999").localeCompare(anchorStart(b) ?? "9999"));
+      // each person's work in one row: what is under way (a line each, its status beside it on the same line) and what comes next. The
+      // lead's own work has its own list
+      const me = this.me();
+      const person = byPerson(open, [], "").filter(([p]) => p && p !== me).map(([p, ts]) => {
+        const now = ts.filter(begun).map((t) => text(t.name) + (step(t) ? ` · ${text(step(t))}` : ""));
+        const then = next.filter((t) => ts.includes(t)).map((t) => [day(anchorStart(t)), text(t.name)].filter(Boolean).join(" · "));
+        return {
+          name: text(p),
+          photo: wikiImage(pictures?.of[p] ?? "", pictures?.width),
+          now: lines(now),
+          work: lines([...now, ...then.map((x) => `${text(w.next)} · ${x}`)]), // under way, then what comes next, in one cell
+          status: lines(ts.filter(begun).map((t) => [lozenges(t), count(t), text(why(t))].filter(Boolean).join(" "))),
+          next: lines(then),
+        };
+      });
+      const c = doc.changes;
+      return {
+        values: {
+          date: text(date(today)), board: text(board), health: doc.health?.label ?? "", panel: health ? wikiPanel[health] : "info",
+          headline: lines(doc.headline.filter(Boolean).map(text)), since: c ? text(c.since) : "", counts: c ? text(c.counts) : "",
+          sprint: doc.sprint ? text(doc.sprint.name) : "", sprint_line: doc.sprint ? text(doc.sprint.line) : "",
+          legend: [...statuses.map((x) => wikiLozenge(x.label, colour(x.id))), wikiLozenge(w.overdue, "Yellow")].join(" "),
+        },
+        lists: {
+          // nothing asked is said in the table's one row, so the manager knows no action is expected
+          ask: needs.length ? needs.map((x) => ({ text: text(x), since: since.get(x) && since.get(x)! < dayToStr(today) ? day(since.get(x)) : "" })) : [{ text: text(w.asksNone), since: "" }],
+          attention: sec.attention.map(row),
+          change: (c?.groups ?? []).flatMap((g) => g.lines.map((l) => ({ kind: text(g.title), text: text(l.text) + (l.mark ? " " + wikiLozenge(l.mark) : "") }))),
+          done: done.map(row),
+          late: open.filter((t) => asks(t).includes("overdue")).map(row),
+          now: open.filter(begun).map(row),
+          next: next.map(row),
+          task: [...open, ...done].sort((a, b) => this.projectOf(a).localeCompare(this.projectOf(b)) || base(a, b)).map(row),
+          // the lead's own picture beside the first of their rows only, as one picture stands beside a whole table
+          mine: me ? open.filter((t) => t.assignees.some((a) => linkLabel(a) === me)).map((t, i) => ({ ...row(t), photo: i ? "" : wikiImage(pictures?.of[me] ?? "", pictures?.width) })) : [],
+          person,
+        },
+      };
+    };
+    return { doc, page };
   }
 
   // why a task needs attention, in the report's words (reasonOf's wording for blocked, overdue and urgent work, the kinds a report lists)
@@ -1513,10 +1593,14 @@ export class GanttView extends ItemView {
     if (e === "urgent") return w.urgent;
     if (e === "overdue") return w.overdueOn(date(anchorEnd(t)!)) + (t.extensions && t.planned ? ` · ${w.planned(date(t.planned))} · ${w.extended(t.extensions)}` : "");
     const s = this.plugin.settings.statuses.find((x) => x.id === t.status);
+    const steps = this.stuckOf(t).map(isolate).join(", ");
     // held up on a step while its own status isn't a blocked one (a Kanban task): the step is the reason
-    if (s?.group !== "deferred" && t.stuck) return w.stuck((this.cardSteps.get(t.path)?.stuck ?? []).map((c) => isolate(withoutName(c, t.name))).join(", "), t.stuck);
-    const label = s?.label ?? t.status ?? ""; // its reason is in the field after it
-    return t.blockedSince ? w.blockedSince(label, date(t.blockedSince), this.blockedDays(t) ?? 0) : label;
+    if (s?.group !== "deferred" && t.stuck) return w.stuck(steps, t.stuck);
+    // the status's own name keeps its direction, so a line in another language still starts in the report's
+    const label = isolate(s?.label ?? t.status ?? "");
+    const since = t.blockedSince ? w.blockedSince(label, date(t.blockedSince), this.blockedDays(t) ?? 0) : label;
+    // its reason is in the field after it; with none written, a Kanban task's steps held up are the reason
+    return !t.blocker && steps ? `${since}: ${steps}` : since;
   }
 
   // what changed since the last report, in the report's words: one line of counts, then each change under its kind, each task once
@@ -1543,8 +1627,13 @@ export class GanttView extends ItemView {
   }
 
   // the tasks a report covers: the live ones (disabled left out), as the cards show them (no sprint notes, no parent beside its subtasks)
+  // Work is counted once: a recovery copy beside its note (report.ts copyOf) is left out while the note is there. It stays on the board, for
+  // someone to compare the two and delete one
   private reportTasks(): Task[] {
-    return this.cardsOf(this.tasks.filter((t) => !this.disabled.has(t.path)));
+    return this.cardsOf(this.tasks.filter((t) => !this.disabled.has(t.path))).filter((t) => {
+      const note = copyOf(t.name);
+      return !note || !t.path.endsWith(`${t.name}.md`) || !this.app.vault.getAbstractFileByPath(`${t.path.slice(0, -t.name.length - 3)}${note}.md`);
+    });
   }
 
   // the board as a report saw it, kept so the next report can say what changed
@@ -1563,6 +1652,7 @@ export class GanttView extends ItemView {
         done: t.completed,
         problems: this.exceptionsOf(t).filter((e) => ATTENTION.includes(e)),
         ...(t.blocker ? { blocker: t.blocker } : {}),
+        ...(t.stuck ? { held: this.stuckOf(t) } : {}), // a Kanban task's steps held up are what it waits for too
       })),
     };
   }
@@ -1570,16 +1660,17 @@ export class GanttView extends ItemView {
   // one report as it goes out: built once from the board as it is now (both forms from the same facts), and kept as the next report's
   // baseline only by `keep` (after the first copy or save that worked), with what it asked and the note it was saved as. Every later copy,
   // save or retry of the same report sends these same words
-  private captureReport(input: ReportInput, carried: Ask[]): { markdown: string; confluence: string; keep: (note?: string) => void } {
+  private captureReport(input: ReportInput, carried: Ask[], template?: string, pictures?: PagePictures): { markdown: string; confluence: string; keep: (note?: string) => void } {
     const shot = this.reportShot(input.health);
-    const doc = this.reportDoc(input, carried, shot);
+    const { doc, page } = this.reportParts(input, carried, shot);
     const today = dayToStr(this.today());
     const was = new Map(carried.map((a) => [a.text, a] as const));
     const asks = input.asks.map((text): Ask => ({ text, since: was.get(text)?.since ?? today, ...(was.get(text)?.note ? { note: was.get(text)!.note } : {}) }));
     let note: string | undefined;
     return {
       markdown: reportMarkdown(doc),
-      confluence: reportWiki(doc, localText(this.app, CONFLUENCE_KEY)),
+      // the team's own page where the lead keeps its template, else the report as it reads everywhere
+      confluence: template ? fillPage(template, page(pictures)) + "\n" : reportWiki(doc, localText(this.app, CONFLUENCE_KEY)),
       keep: (saved) => {
         note = saved ?? note;
         // an ask first saved in this report keeps this note as its own: a tick there closes it, however many reports carry it
@@ -1880,6 +1971,11 @@ export class GanttView extends ItemView {
         return file instanceof TFile ? todayIndex(new Date(file.stat.mtime),this.plugin.settings.tz) : undefined;
       },
       attention: (t) => this.exceptionsOf(t).map((e) => EXC_TEXT[e]().toLowerCase()),
+      steps: (t) => {
+        const s = this.cardSteps.get(t.path);
+        return s && { card: s.step.card, stuck: s.stuck };
+      },
+      begun: (t) => !!t.status && !autoStatusTargets(this.plugin.settings.statuses, this.plugin.settings.autoStatus).notStarted.includes(t.status),
       read: async (path) => {
         const f = this.app.vault.getAbstractFileByPath(path);
         return f instanceof TFile ? this.app.vault.cachedRead(f) : "";
@@ -1943,7 +2039,7 @@ export class GanttView extends ItemView {
         if (a.status !== undefined) await writeStatus(this.app, t.path, s, a.status, dayToStr(this.today()));
         // people already on the task stay as they were written (a link stays a link, a list a list); new names go in as given
         if (a.assignees) await writeListField(this.app, t.path, s.keys.assignee, a.assignees);
-        if (a.blocker !== undefined) await writeField(this.app, t.path, s.keys.blocker, a.blocker || undefined);
+        if (a.blocker !== undefined) await this.putBlocker(t.path, a.blocker, a.status);
       }
       if (roots.length) await this.cascade(roots);
     });
@@ -2043,11 +2139,18 @@ export class GanttView extends ItemView {
     // blocked work without what it waits for, late work without why: the questions the manager would ask first
     const missing = attention.filter((t) => {
       const ex = this.exceptionsOf(t);
-      return (ex.includes("blocked") && statusGroupOf(statuses, t.status) === "deferred" && !t.blocker) || (ex.includes("overdue") && !t.deviation);
+      return (ex.includes("blocked") && statusGroupOf(statuses, t.status) === "deferred" && !t.blocker && !t.stuck) || (ex.includes("overdue") && !t.deviation);
     }).map((t) => `${isolate(t.name)} (${t.assignees.length ? tr().reportAskWho(t.assignees.map((a) => isolate(linkLabel(a))).join(", ")) : tr().reportNoOwner})`);
+    // the Confluence copy as a page of the team's own, where the lead named its template note (with or without ".md")
+    const pagePath = isLead(this.app) ? localText(this.app, CONFLUENCE_PAGE_KEY) : "";
+    const pageNote = pagePath ? this.app.vault.getAbstractFileByPath(pagePath) ?? this.app.vault.getAbstractFileByPath(pagePath + ".md") : null;
+    const template = pageNote instanceof TFile ? pageTemplate(await this.app.vault.read(pageNote)) : undefined;
+    if (pagePath && template === undefined) new Notice(tr().reportNoTemplate(pagePath));
+    // the template note's properties may give each person's picture: its address by name, and a width for all of them
+    const pictures = pageNote instanceof TFile ? pagePictures(this.app.metadataCache.getFileCache(pageNote)?.frontmatter) : undefined;
     new ReportModal(this.app, {
       build: (input) => this.statusReport(input, "markdown", carried),
-      capture: (input) => this.captureReport(input, carried),
+      capture: (input) => this.captureReport(input, carried, template, pictures),
       since: before && formatDate(before.day, dateFormat),
       carried: carried.length ? { texts: carried.map((a) => a.text), since: formatDate(latest!.day, dateFormat) } : undefined,
       missing,
@@ -4878,7 +4981,8 @@ export class GanttView extends ItemView {
       const line = box.createDiv({ cls: "ogantt-attention-line" });
       if (e) setIcon(line.createSpan({ cls: "ogantt-exc-icon", attr: { "aria-hidden": "true" } }), EXC_ICON[e]);
       line.createSpan({ text });
-      if (e === "blocked" && statusGroupOf(statuses, t.status) === "deferred") this.blockerField(line, t); // a step held up says why itself
+      // steps held up say why themselves; a reason written before they did stays in its field, to move there or clear
+      if (e === "blocked" && statusGroupOf(statuses, t.status) === "deferred" && (t.blocker || !t.stuck)) this.blockerField(line, t);
       if (e === "overdue") this.deviationField(line, t);
     }
     for (const target of resumable) {
@@ -4926,10 +5030,49 @@ export class GanttView extends ItemView {
   private blockerField(line: HTMLElement, t: Task): void {
     const input = line.createEl("input", { cls: "ogantt-blocker", type: "text", attr: { placeholder: tr().blockerAsk, "aria-label": tr().blockerAsk, dir: "auto" } });
     input.value = t.blocker ?? "";
-    input.addEventListener("change", () => void this.saveField(this.plugin.settings.keys.blocker, input.value.trim()));
+    let saving = false; // one write per answer, however fast Enter is pressed again
+    const save = async () => {
+      const path = this.selectedPath;
+      if (!path || saving) return;
+      saving = true;
+      try {
+        let step = false;
+        await this.mutate(tr().undoEdit(this.tasks.find((x) => x.path === path)?.name ?? path), [path], async () => void (step = await this.putBlocker(path, input.value.trim())));
+        // the words are a step now: the field lets go (as Esc does) unless the person already moved on, and the panel redraws with the
+        // step in its line once the note's new text is parsed (a redraw now would cut the new text at the old steps' places)
+        if (step && input.doc.activeElement === input) this.detailEl.focus({ preventScroll: true });
+        if (!step) await this.refresh();
+      } finally {
+        saving = false;
+      }
+    };
+    input.addEventListener("change", () => void save());
+    // a reason a Kanban task kept in its note (written before reasons became steps) moves to its Blocked lane on Enter, as it is
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing && t.kind === "kanban" && t.blocker && input.value.trim() === t.blocker) void save();
+    });
     if (this.askWhy !== t.path) return;
     this.askWhy = null;
     window.setTimeout(() => input.focus(), 0);
+  }
+
+  // what a task waits for, written where its people read it: on a Kanban task with a Blocked lane it is a step there (steps.ts
+  // addBlockedStep; a reason its note held before is cleared, having moved), on any other note the blocker field (empty clears it).
+  // True when it became a step
+  private async putBlocker(path: string, text: string, status?: string): Promise<boolean> {
+    const { keys, statuses } = this.plugin.settings;
+    const t = this.tasks.find((x) => x.path === path);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    let step = false;
+    if (text && t?.kind === "kanban" && file instanceof TFile) {
+      await this.app.vault.process(file, (s) => {
+        const added = addBlockedStep(s, text, statuses, status ?? t.noteStatus ?? t.status);
+        step = added !== null;
+        return added ?? s;
+      });
+    }
+    if (!step || t?.blocker) await writeField(this.app, path, keys.blocker, step ? undefined : text || undefined);
+    return step;
   }
 
   // how long a task has been blocked: the workdays since the day it entered the Deferred group (0 on that day; unknown without the day)
@@ -5474,6 +5617,7 @@ export class GanttView extends ItemView {
     statusSel.addEventListener("change", () => {
       if (this.heldBySteps(t, statusSel.value)) return void (statusSel.value = t.status ?? "");
       void this.saveField(k.status, statusSel.value).then(() => {
+        this.sayHeld(t, statusSel.value || undefined);
         if (statusGroupOf(this.plugin.settings.statuses, statusSel.value) !== "deferred" || !this.selectedPath) return;
         this.askWhy = this.selectedPath;
         return this.openDetail(this.selectedPath);

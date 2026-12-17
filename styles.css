@@ -2320,12 +2320,13 @@ button.ogantt-close-task:not(.mod-cta) {
   gap: 6px;
   unicode-bidi: plaintext;
 }
-/* the blocker field takes the rest of its line */
+/* the blocker field takes the rest of its line, or a line of its own under long words (a few characters of a reason say nothing) */
 .ogantt-attention-line:has(.ogantt-blocker) {
   align-self: stretch;
+  flex-wrap: wrap;
 }
 .ogantt-blocker {
-  flex: 1;
+  flex: 1 1 12em;
   min-width: 0;
 }
 

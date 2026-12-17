@@ -116,6 +116,26 @@ export function stepAction(text: string, line: number, card: string, done: boole
   return tickInPlace(b, c, done, done && c.lane === r.target);
 }
 
+// what a Kanban task waits for, typed in the details panel, is a step of its own: a new unticked card at the end of the lane named like a
+// blocked status (where Kanban's "Add a card" puts one), so the board and the panel say the same thing. With several such lanes, the one
+// of the task's own status (`prefer`), else the first. A step already open there under the same words isn't written twice (the note comes
+// back as it is). Null on a board without such a lane
+// shortcut: always the lane's end, a board set to add new cards on top is not followed; read its setting if a team asks for that
+export function addBlockedStep(text: string, step: string, statuses: StatusDef[], prefer?: string): string | null {
+  const b = readBoard(text);
+  const held = b.lanes.map((l, i) => ({ i, status: laneStatus(statuses, l.title) })).filter((x) => x.status?.group === "deferred");
+  const at = (held.find((x) => x.status!.id === prefer) ?? held[0])?.i ?? -1;
+  const card = step.replace(/\s*\r?\n\s*/g, " ").trim();
+  if (at < 0 || !card) return null;
+  if (b.cards.some((c) => c.lane === at && !c.ticked && c.text === card)) return text;
+  const lane = b.lanes[at];
+  const last = b.cards.filter((c) => c.lane === at).pop();
+  const line = last ? last.to : lane.mark >= 0 ? lane.mark + 1 : lane.head + 1 + (b.lines[lane.head + 1]?.trim() === "" ? 1 : 0);
+  const lines = b.lines.slice();
+  lines.splice(line, 0, `- [ ] ${card}`);
+  return lines.join(b.eol);
+}
+
 // a save of the Kanban board: `before` is the note as it was, `after` as the person's one action left it. The note finishing that action
 // (above), or null when there is nothing to finish: the action already reads right (a drag into or out of a marked Done lane), it changed
 // no tick and no lane (an edit, a new card), it touched a step already lying out of place (left as it is), or it changed several steps at once

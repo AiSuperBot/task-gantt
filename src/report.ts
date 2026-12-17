@@ -19,7 +19,8 @@ export interface ShotTask {
   end?: string; // its due date then (YYYY-MM-DD)
   done?: string; // the day it was finished, when known
   problems: string[]; // what needed attention then: blocked, overdue, urgent
-  blocker?: string; // what blocked work waited for then
+  blocker?: string; // what blocked work waited for then, as written on it
+  held?: string[]; // a Kanban task's steps held up then, by name
 }
 // something the leader asked the manager, the day it was first asked, and the first report it was saved in (kept while it stays open)
 export interface Ask {
@@ -48,7 +49,7 @@ export function readShots(v: unknown): ReportShot[] {
     if (!s || typeof s.day !== "string" || !DAY.test(s.day) || !Array.isArray(s.tasks)) return [];
     const tasks = (s.tasks as ShotTask[]).filter((t) => t && typeof t.path === "string" && typeof t.name === "string" && typeof t.project === "string" &&
       strings(t.people) && GROUPS.includes(t.group) && [t.end, t.done].every((d) => d === undefined || (typeof d === "string" && DAY.test(d))) && strings(t.problems) &&
-      (t.blocker === undefined || typeof t.blocker === "string"));
+      (t.blocker === undefined || typeof t.blocker === "string") && (t.held === undefined || strings(t.held)));
     const asks = Array.isArray(s.asks) ? (s.asks as Ask[]).filter((a) => a && typeof a.text === "string" && typeof a.since === "string" && DAY.test(a.since) &&
       (a.note === undefined || typeof a.note === "string")) : undefined;
     return [{ day: s.day, health: HEALTHS.includes(s.health) ? s.health : undefined, tasks, ...(asks ? { asks } : {}), ...(typeof s.note === "string" ? { note: s.note } : {}) }];
@@ -77,6 +78,12 @@ export function openAsks(shot: ReportShot | undefined, notes: ReadonlyMap<string
   // the report isolates an ask's words (invisible marks around them, then "open since" outside); a line typed by hand is the ask alone
   const closes = (line: string, a: Ask) => line.startsWith(FSI + a.text + PDI) || plain(line) === plain(a.text);
   return (shot?.asks ?? []).filter((a) => ![...ticked(a.note), ...ticked(shot!.note)].some((l) => closes(l, a)));
+}
+
+// A recovery copy Vault Rooms keeps beside a note changed on two computers at once ("Plan (conflict Dana-PC 2026-12-10 1432)") holds the
+// same fields as its note, so it reads as the same work twice. The name of the note it is a copy of, or nothing for any other name
+export function copyOf(name: string): string | undefined {
+  return /^(.+) \((?:conflict|your copy|kept) .+ \d{4}-\d\d-\d\d \d{4}(?: \d+)?\)$/.exec(name)?.[1];
 }
 
 // the report a new one compares with: the newest sent before today, so a second copy today (after an edit) still compares with that one
@@ -132,8 +139,12 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
     if (t.group === "cancelled") continue; // dropped, below
     const move = p && open(p.group) && p.end && t.end && p.end !== t.end ? { from: p.end, to: t.end, shift: shift(p.end, t.end, cal) } : {};
     const had = !!p && open(p.group) && p.problems.length > 0;
-    // news too while it already had a problem: a kind it didn't have (blocked as well as overdue), or a blocker that is another now
-    const worse = had && (t.problems.some((k) => !p!.problems.includes(k)) || (t.problems.includes("blocked") && p!.problems.includes("blocked") && (t.blocker ?? "") !== (p!.blocker ?? "")));
+    // news too while it already had a problem: a kind it didn't have (blocked as well as overdue), or something it waits for now that the
+    // earlier report didn't name (another reason, another step held up). A step that cleared is no new problem, nor a reason first
+    // written (the earlier report named nothing, as reports kept from before held-up steps counted do)
+    const waits = (x: ShotTask) => [...(x.blocker ? [x.blocker] : []), ...(x.held ?? [])];
+    const another = !!p && waits(p).length > 0 && waits(t).some((n) => !waits(p).includes(n));
+    const worse = had && (t.problems.some((k) => !p!.problems.includes(k)) || (t.problems.includes("blocked") && p!.problems.includes("blocked") && another));
     // and good news while one stays: blocked and overdue then, no longer blocked but still overdue
     const unblocked = had && p!.problems.includes("blocked") && p!.problems.includes("overdue") && !t.problems.includes("blocked") && t.problems.includes("overdue");
     if (t.problems.length && (!had || worse)) by.problem.push({ path: t.path, kind: "problem", ...move });
@@ -237,22 +248,41 @@ export function reportMarkdown(d: ReportDoc): string {
 // Confluence wiki markup, for a page whose report sits in a macro (a right-to-left one, say): the health as a coloured panel, what changed
 // in an Expand macro, the tables as tables. Each text is wrapped in a bidi isolate, so English and Hebrew keep their own direction there,
 // and its markup characters are escaped. `wrap` names a macro to wrap the whole report in (empty: pasted inside one by hand)
-const PANEL: Record<Health, string> = { onTrack: "tip", atRisk: "note", offTrack: "warning" };
+export const wikiPanel: Record<Health, string> = { onTrack: "tip", atRisk: "note", offTrack: "warning" };
 const FSI = String.fromCharCode(0x2068);
 const PDI = String.fromCharCode(0x2069);
+// Words as Confluence shows them, whatever they hold: each character its wiki markup could read as markup (styles, macros, links, table
+// bars, emoticons, line breaks) is written as a character reference, which the converter passes through untouched. A backslash escape is
+// not enough: on Confluence 8.5 "\[" breaks its whole table row, and "\|" beside a cell's edge turns the row into headings. A web address
+// is written as a link, whole, so it still opens (references inside it would cut it short)
+const MARKUP = /[&\\{}[\]|*_+^~!?():-]/g;
+// an address runs to the first space, bracket, double quote or direction mark; what closes the sentence after it stays outside (a full
+// stop, a quote, a bracket that opened before the address)
+const ADDRESS = /https?:\/\/[^\s<>"|[\]{}⁦-⁩]+/g;
+const AFTER = /[.,;:!?'*”]+$/;
 export function wikiText(s: string): string {
-  // a backslash is a line break in wiki markup (\\), so it becomes a look-alike; a hyphen strikes through only at a word's edge
-  const t = s.replace(/\\/g, String.fromCharCode(0x29f5)).replace(/[{}[\]|*_+^~!]/g, (c) => "\\" + c)
-    .replace(/(^|\s)-(?=\S)|(?<=\S)-(?=\s|$)/g, (m) => m.replace("-", "\\-")).replace(/\s*\r?\n\s*/g, " ");
-  return FSI + t + PDI;
+  const t = s.replace(/\s*\r?\n\s*/g, " ");
+  const words = (x: string) => x.replace(MARKUP, (c) => `&#${c.charCodeAt(0)};`);
+  let out = "";
+  let at = 0;
+  for (const m of t.matchAll(ADDRESS)) {
+    let url = m[0].replace(AFTER, "");
+    while (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1).replace(AFTER, "");
+    if (/^https?:\/\/$/.test(url)) continue;
+    out += words(t.slice(at, m.index)) + `[${url}]`;
+    at = m.index + url.length;
+  }
+  return FSI + out + words(t.slice(at)) + PDI;
 }
 export const validMacro = (name: string): boolean => /^[A-Za-z][\w-]*$/.test(name);
+const plain = (s: string) => s.replace(/[|{}=\r\n]/g, " "); // a macro parameter keeps no separators
+// a status lozenge: its word in one of the Status macro's colours (Grey, Red, Yellow, Green, Blue; grey without one)
+export const wikiLozenge = (word: string, colour = ""): string => `{status:${colour ? `colour=${colour}|` : ""}title=${plain(word)}}`;
 export function reportWiki(d: ReportDoc, wrap = ""): string {
   const out = [`h2. ${wikiText(d.title)}`];
-  const plain = (s: string) => s.replace(/[|{}=\r\n]/g, " "); // a macro parameter keeps no separators
-  const status = (word?: string) => (word ? ` {status:title=${plain(word)}}` : "");
+  const status = (word?: string) => (word ? " " + wikiLozenge(word) : "");
   const lines = (ls: Line[]) => ls.map((l) => `* ${wikiText(l.text)}${status(l.mark)}`);
-  if (d.health) out.push("", `{${PANEL[d.health.kind]}:title=${plain(d.health.label)}}`, ...d.headline.map(wikiText), `{${PANEL[d.health.kind]}}`);
+  if (d.health) out.push("", `{${wikiPanel[d.health.kind]}:title=${plain(d.health.label)}}`, ...d.headline.map(wikiText), `{${wikiPanel[d.health.kind]}}`);
   else if (d.headline.length) out.push("", ...d.headline.map(wikiText));
   const section = (s: Section) => {
     if (!count(s)) return;
@@ -276,4 +306,70 @@ export function reportWiki(d: ReportDoc, wrap = ""): string {
   for (const s of d.sections) section(s);
   const body = out.join("\n");
   return (validMacro(wrap) ? `{${wrap}}\n${body}\n{${wrap}}` : body) + "\n";
+}
+
+// ---- a page of the team's own, filled from the same facts ----
+
+// A team that reports on a Confluence page with its own layout keeps that page as a template: wiki markup with $fields. `$name` is one
+// value. A line holding `$list.field` comes once for each item of that list (a table row, a bullet), and not at all for an empty list. The
+// lines from `$if name` to `$end` stay only while that value or list has something (not nested). Anything unknown stays as written, so
+// a mistyped field shows on the page. Values come written as wiki markup for running text; inside a macro's braces (a title, say) the
+// same value is put in as a plain parameter, and in a table row a field with nothing still keeps its cell
+export interface PageData {
+  values: Record<string, string>;
+  lists: Record<string, Record<string, string>[]>;
+}
+export function fillPage(template: string, d: PageData): string {
+  const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k); // "constructor" is no field
+  const has = (k: string) => (own(d.lists, k) && d.lists[k].length > 0) || (own(d.values, k) && !!d.values[k]);
+  const param = (v: string) => plain(v.replace(/[⁦-⁩]/g, "").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(+n)));
+  const out: string[] = [];
+  let skip = false;
+  for (const line of template.split(/\r?\n/)) {
+    const cond = /^\s*\$if\s+(\w+)\s*$/.exec(line);
+    if (cond || /^\s*\$end\s*$/.test(line)) {
+      skip = !!cond && !has(cond[1]);
+      continue;
+    }
+    if (skip) continue;
+    const row = line.trimStart().startsWith("|"); // a table row: a field with nothing keeps its cell (two bars in a row would start a heading cell)
+    const list = [...line.matchAll(/\$([A-Za-z_]\w*)\.[A-Za-z_]/g)].map((m) => m[1]).find((k) => own(d.lists, k));
+    // one pass over the line, so a value is never read for fields itself
+    const fill = (item?: Record<string, string>) => line.replace(/\$([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?/g, (m: string, a: string, field: string | undefined, at: number) => {
+      // a list's field, a value, or a value with a full stop and a word after it ("$date.Next"); a field its list doesn't have stays
+      const tail = field && !own(d.lists, a) && own(d.values, a) ? "." + field : "";
+      const v = field && !tail ? (a === list && item && own(item, field) ? item[field] : undefined) : own(d.values, a) ? d.values[a] : undefined;
+      if (v === undefined) return m;
+      const before = line.slice(0, at);
+      return (before.lastIndexOf("{") > before.lastIndexOf("}") ? param(v) : v || (row ? " " : "")) + tail;
+    });
+    if (list) out.push(...d.lists[list].map(fill));
+    else out.push(fill());
+  }
+  return out.join("\n");
+}
+
+// The pictures a page template can show: an address a person, by name, from the template note's `photos` property (a list of name: address
+// pairs), all at its `photo_width` pixels when that is set. Anything else there is left out
+export interface PagePictures {
+  of: Record<string, string>;
+  width?: number;
+}
+export function pagePictures(properties: unknown): PagePictures {
+  const p = (properties ?? {}) as { photos?: unknown; photo_width?: unknown };
+  const of = Object.fromEntries(Object.entries(p.photos && typeof p.photos === "object" && !Array.isArray(p.photos) ? p.photos : {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+  const width = Math.round(Number(p.photo_width));
+  return { of, ...(width > 0 && width <= 2000 ? { width } : {}) };
+}
+// a picture by its address, as wiki markup (nothing without an address): the address keeps none of the characters that end the markup
+export function wikiImage(address: string, width?: number): string {
+  const at = address.trim().replace(/[!|{}\s]/g, "");
+  return at ? `!${at}${width ? `|width=${width}` : ""}!` : "";
+}
+
+// the template in its note: the note's first code block (so the note can explain itself around it, and Obsidian shows the markup as it is
+// written), else the whole note without its properties
+export function pageTemplate(note: string): string {
+  const block = /^(`{3,}|~{3,})[^\n]*\r?\n([\s\S]*?)\r?\n\1[ \t]*$/m.exec(note);
+  return block ? block[2] : note.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 }

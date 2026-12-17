@@ -1,5 +1,5 @@
 // Tests for steps.ts: completing or reopening a Kanban step is one action, from the details panel (stepAction) and from the Kanban board's save (settleSteps)
-import { stepAction, settleSteps } from "./steps.mjs";
+import { stepAction, settleSteps, addBlockedStep } from "./steps.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -75,6 +75,20 @@ check("board tick of the second of two same steps: that one moves", settle(twins
 check("board tick in Done of a step lying there: ticked, and the lane marked", settle(lying, lying.replace("- [ ] dropped", "- [x] dropped")) === board(lane("In progress"), lane("Done", "**Complete**", "- [x] dropped there")));
 check("a finished board saved again: nothing more to do", settle(ticked, ticked) === null && settle(ticked, ticked.replace("task c", "task c2")) === null);
 check("no lanes: nothing to do", settle("just a note\n", "just a note, edited\n") === null);
+
+// ---- what a task waits for, typed in the details panel, becomes a step in its Blocked lane ----
+const wait = (text, step, statuses = STATUSES) => addBlockedStep(text, step, statuses);
+check("a reason typed for a board with an empty Blocked lane is its first step", wait(example, "security sign-off") === board(lane("To do", "- [ ] task c"), lane("In progress", "- [ ] task b"), lane("Blocked", "- [ ] security sign-off"), lane("Done", "- [x] task a")));
+const held = board(lane("Blocked", "- [ ] first", "  its note"), lane("Done", "**Complete**"));
+check("it goes under the steps already held up, after what is written under the last one", wait(held, "second") === board(lane("Blocked", "- [ ] first", "  its note", "- [ ] second"), lane("Done", "**Complete**")));
+const HOLD = [...STATUSES, { id: "hold", label: "On hold", color: "#999", group: "deferred" }];
+check("a lane with a card limit is found, and one named by a status's id", wait(board(lane("Blocked (2)")), "x") === board(lane("Blocked (2)", "- [ ] x")) && wait(board(lane("hold")), "x", HOLD) === board(lane("hold", "- [ ] x")));
+check("with two such lanes the step goes to the lane of the task's own status, else the first", addBlockedStep(board(lane("On hold"), lane("Blocked")), "x", HOLD, "blocked") === board(lane("On hold"), lane("Blocked", "- [ ] x")) && wait(board(lane("On hold"), lane("Blocked")), "x", HOLD) === board(lane("On hold", "- [ ] x"), lane("Blocked")));
+check("a step already open in the lane under the same words isn't written twice; a ticked one doesn't count", wait(held, "first") === held && wait(board(lane("Blocked", "- [x] old")), "old") === board(lane("Blocked", "- [x] old", "- [ ] old")));
+check("a Windows line ending stays, and the words are one line", wait(example.replace(/\n/g, "\r\n"), " a\n b ") === wait(example, "a b").replace(/\n/g, "\r\n"));
+const archive = ["***", "", "## Archive", "", "- [x] long done", ...SETTINGS];
+check("the archive and the board's settings stay where they are", wait([...FM, ...lane("To do", "- [ ] a"), ...lane("Blocked"), ...archive].join("\n"), "x") === [...FM, ...lane("To do", "- [ ] a"), ...lane("Blocked", "- [ ] x"), ...archive].join("\n"));
+check("no lane named like a blocked status, or no words: nothing to write", wait(board(lane("To do"), lane("Done")), "x") === null && wait(example, "  ") === null && wait("just a note\n", "x") === null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

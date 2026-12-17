@@ -73,6 +73,20 @@ check("get: what waits on it, and the note's text without its frontmatter", got.
 const prop = await runTool("propose_changes", { changes: [{ task: "Adapter", shift_workdays: 2 }] }, B1);
 check("propose: returns the edits for approval and says so to the model", prop.proposal?.length === 2 && prop.content.startsWith("Proposed"));
 check("propose: the model gets the dates with their weekdays, in Hebrew for a Hebrew request", prop.content.includes("start Sun 2026-11-15 → Tue 2026-11-17") && (await runTool("propose_changes", { changes: [{ task: "Adapter", shift_workdays: 2 }] }, { ...B1, hebrew: true })).content.includes("start יום א׳ 2026-11-15 → יום ג׳ 2026-11-17"));
+// a Kanban task's steps: what it stands on and what holds it up come as fields, and held-up steps are its reason
+{
+  const K = task({ name: "Portal", kind: "kanban", status: "in-progress", stuck: 1, cards: { done: 2, total: 6 } });
+  const N = task({ name: "Later", status: "todo" });
+  const done = task({ name: "Shipped", status: "done" });
+  const b = { ...board([K, N, done]), steps: (t) => (t === K ? { card: "Map the groups", stuck: ["Security sign-off"] } : undefined), begun: (t) => t.status !== "todo" };
+  const k = JSON.parse((await runTool("get_task", { task: "Portal" }, b)).content);
+  check("facts: a Kanban task says its current step, its steps held up and that it has started", k.current_step === "Map the groups" && k.blocked_steps.join() === "Security sign-off" && k.started === true && k.steps === "2 of 6 done");
+  const n = JSON.parse((await runTool("get_task", { task: "Later" }, b)).content), d = JSON.parse((await runTool("get_task", { task: "Shipped" }, b)).content);
+  check("facts: work still to start says so, finished work says nothing of it, and a plain note has no step fields", n.started === false && !("started" in d) && !("current_step" in n) && !("blocked_steps" in n));
+  check("find: a row gives a Kanban task's steps held up as what it waits for", (await runTool("find_tasks", { text: "Portal" }, b)).content.includes('"blocker":"Security sign-off"'));
+  check("blocking a task that steps already hold up needs no reason, and its own steps given back as the reason change nothing", planChanges(b, [{ task: "Portal", status: "Blocked" }]).errors.length === 0 && !("blocker" in (planChanges(b, [{ task: "Portal", status: "Blocked", blocker: "Security sign-off" }]).edits[0]?.after ?? {})));
+  check("another reason for it is still a change", planChanges(b, [{ task: "Portal", status: "Blocked", blocker: "Budget" }]).edits[0]?.after.blocker === "Budget");
+}
 check("bad JSON arguments are an error, not a crash", (await runTool("get_task", "{oops", B1)).content.startsWith("Error"));
 check("arguments that aren't an object (\"null\", a list, a number) count as none, for every tool", (await runTool("find_tasks", "null", B1)).content.includes('"task":"Adapter"') && (await runTool("get_task", "null", B1)).content.startsWith("Error") && (await runTool("propose_changes", "[]", B1)).content.startsWith("Error") && (await runTool("find_tasks", 7, B1)).content.includes("Adapter"));
 
