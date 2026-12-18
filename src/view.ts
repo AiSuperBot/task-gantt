@@ -2047,7 +2047,7 @@ export class GanttView extends ItemView {
     return ok ? "ok" : "failed";
   }
 
-  // the work plan (ת"ע) as a PowerPoint deck for a quarter or a half (this or the next), saved where attachments go. The deck uses the
+  // the work plan as a PowerPoint deck for a quarter or a half (this or the next), saved where attachments go. The deck uses the
   // board's own project colours, so it matches the board
   exportWorkPlan(): void {
     new PickModal(this.app, planPeriods(this.today()), periodName, tr().workPlanPick, (period) => void (async () => {

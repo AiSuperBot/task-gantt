@@ -420,7 +420,7 @@ const STRINGS = {
   aiNoTools: "This model can't call tools, so it can't look at the board. Pick one that can, such as gpt-oss or Qwen 3.",
   aiTooLong: "Stopped after several lookups without an answer. Try asking more narrowly.",
   aiTimeout: "The AI server didn't answer within the time limit. Check that it's running and reachable from this computer, or raise the limit in Settings → AI assistant.",
-  // the work plan (ת"ע) export
+  // the work plan export
   workPlanExport: "Export work plan (PPTX)…",
   workPlanPick: "Which period?",
   workPlanPeriod: (quarter: boolean, n: number, year: number, months: string) => `${quarter ? "Quarter" : "Half"} ${n}, ${year} (${months})`,

@@ -292,7 +292,7 @@ With the [team lead tools](#team-lead-tools-this-computer-only) on, set **Board 
 
 Export also saves a sibling `.plan.json` file with the exact tasks drawn, their dates and owners. Keep it with the deck for the end-of-period comparison. Each export chooses a free name.
 
-**Export work plan (PPTX)…** (a [team lead tool](#team-lead-tools-this-computer-only): the view's **⋯** menu, or the command) asks for a period (this or the next quarter, this or the next half) and saves the board's plan for it as a PowerPoint slide, in Hebrew and right to left, as a תוכנית עבודה (ת"ע) is drawn:
+**Export work plan (PPTX)…** (a [team lead tool](#team-lead-tools-this-computer-only): the view's **⋯** menu, or the command) asks for a period (this or the next quarter, this or the next half) and saves the board's plan for it as a PowerPoint slide, in Hebrew and right to left, as a work plan is drawn:
 
 - **The calendar** runs from right to left under the title, the period and the board's name: the Hebrew months by their real dates, the Gregorian months under them, and a red line at today.
 - **One row per person**, with a shared task in each of its people's rows. A task is a box over its days with its name inside, or beside it when the box is too small to show the name whole; a milestone is a diamond. A name reads in its own direction: English left to right, Hebrew right to left.

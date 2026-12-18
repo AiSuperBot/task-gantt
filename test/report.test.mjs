@@ -206,7 +206,7 @@ check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health
   const before = { day: "2026-11-26", tasks: [t("Plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })], note: "Reports/Team 2026-11-26.md" };
   const moved = moveShots([before], "Team/Ops/Plan.md", "Team/Ops/Migration plan.md");
   check("moveShots: a renamed task keeps its place in the reports kept", moved[0].tasks[0].path === "Team/Ops/Migration plan.md" && moved[0].tasks[1].path === "Team/Ops/Vendor.md");
-  check("moveShots: a renamed folder carries its tasks and the saved note", moveShots([before], "Reports", "Manager room/Reports")[0].note === "Manager room/Reports/Team 2026-11-26.md" && moveShots([before], "Team", "Squad")[0].tasks.every((x) => x.path.startsWith("Squad/")));
+  check("moveShots: a renamed folder carries its tasks and the saved note", moveShots([before], "Reports", "Manager room/Reports")[0].note === "Manager room/Reports/Team 2026-11-26.md" && moveShots([before], "Team", "Group")[0].tasks.every((x) => x.path.startsWith("Group/")));
   check("moveShots: nothing under the name → nothing to store", moveShots([before], "Elsewhere", "Other") === undefined);
   const renamed = { day: "2026-12-03", tasks: [t("Migration plan", { end: "2026-11-25", problems: ["overdue"] }), t("Vendor", { end: "2026-11-25", problems: ["blocked", "overdue"], blocker: "legal review" })] };
   const ch = diffShots(moved[0], renamed, cal);
