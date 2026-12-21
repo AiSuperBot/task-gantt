@@ -3,7 +3,7 @@
 import type { StatusGroup } from "./types";
 
 // the kinds of change a status report counts since the last one
-export type ChangeWord = "done" | "problem" | "solved" | "moved" | "added" | "dropped";
+export type ChangeWord = "done" | "problem" | "solved" | "moved" | "updated" | "added" | "dropped";
 
 const STRINGS = {
   // column headers
@@ -231,15 +231,18 @@ const STRINGS = {
   reportAsked: (d: string) => `open since ${d}`, // an ask still open from an earlier report: since when
   reportOptimism: (n: number) => `${n === 1 ? "1 task needs" : `${n} tasks need`} attention: say why in the headline.`, // under "On track" while tasks need attention: say why, so the health is believed
   reportPreview: "As your manager will read it", // the preview's caption
-  reportChanges: (d: string) => `Changes since ${d}`, // the switch adding what changed since the last report
-  reportChangesHint: "Adds one line of what changed since the last report you copied or saved, with the details folded under it, and marks new problems.",
+  reportPreviewPage: (note: string) => `Your Confluence page, from ⁨${note}⁩`, // the same, with Confluence chosen and a page template set
+  reportChanges: (d: string) => `Changes since ${d}`, // the switch adding what changed since an earlier report
+  reportChangesHint: "Adds one line of what changed since that report, with the details folded under it, and marks new problems.",
+  reportCompareHint: "Pick the report to compare with", // the day in the switch, a menu of the earlier reports
   reportChangesNone: "Shows what changed since the last report, from your next report on.", // the switch before any report was sent from this computer
   reportCopyAs: "Copy as",
   reportMarkdown: "Markdown",
   reportConfluence: "Confluence",
   reportConfluenceHow: "In the Confluence editor, click where the report goes (inside your macro), press Ctrl+Shift+D, paste and choose Insert.",
   reportCopiedConfluence: "Copied for Confluence. In the editor: Ctrl+Shift+D, paste, Insert.",
-  reportNoTemplate: (path: string) => `No note at "${path}" (Team lead tools → Confluence page template): the Confluence copy is the standard report.`,
+  reportPageHow: "Copy gives this page. In Confluence, open the page to fill, press Ctrl+Shift+D, paste and choose Insert.",
+  reportNoTemplate: (path: string) => `No page template at "${path}" (Settings → Team lead tools → Confluence page template), so this is the standard report.`,
   reportSave: (f: string) => `Save to ⁨${f}⁩`,
   reportLang: "Words", // the choice of the report's words (the interface stays English)
   reportLangEn: "English",
@@ -259,12 +262,17 @@ const STRINGS = {
   changeSince: (d: string) => `Since ${d}:`,
   changeTitle: (d: string, n: number) => `What changed since ${d} (${n})`,
   changeNone: "no changes",
+  changeReopened: "reopened",
+  changeDueRemoved: (d: string) => `due date removed (was ${d})`,
+  changeDueSet: (d: string) => `due date set to ${d}`,
+  changeOwners: (people: string) => `previous owners · ${people}`,
   changeCount: (k: ChangeWord, n: number) => {
     switch (k) {
       case "done": return `${n} done`;
       case "problem": return n === 1 ? "1 new problem" : `${n} new problems`;
       case "solved": return `${n} solved`;
-      case "moved": return n === 1 ? "1 date moved" : `${n} dates moved`;
+      case "moved": return n === 1 ? "1 date changed" : `${n} dates changed`;
+      case "updated": return n === 1 ? "1 task updated" : `${n} tasks updated`;
       case "added": return `${n} added`;
       case "dropped": return `${n} dropped`;
     }
@@ -273,7 +281,8 @@ const STRINGS = {
     switch (k) {
       case "problem": return "New problems";
       case "solved": return "Solved";
-      case "moved": return "Dates moved";
+      case "moved": return "Dates changed";
+      case "updated": return "Reopened or reassigned";
       case "added": return "Added";
       case "dropped": return "Dropped";
     }

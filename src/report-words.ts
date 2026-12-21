@@ -16,6 +16,7 @@ export interface ReportWords {
   attention: string;
   task: string;
   people: string;
+  unassigned: string;
   reason: string;
   doneSince: (day: string) => string;
   now: string;
@@ -41,6 +42,10 @@ export interface ReportWords {
   changeSince: (day: string) => string;
   changeTitle: (day: string, n: number) => string;
   changeNone: string;
+  changeReopened: string;
+  changeDueRemoved: (d: string) => string;
+  changeDueSet: (d: string) => string;
+  changeOwners: (people: string) => string;
   changeCount: (kind: ChangeWord, n: number) => string;
   changeGroup: (kind: Exclude<ChangeWord, "done">) => string;
   changeWas: (what: string) => string;
@@ -65,6 +70,7 @@ const HE: ReportWords = {
   attention: "לתשומת לב",
   task: "משימה",
   people: "אחראים",
+  unassigned: "ללא אחראי",
   reason: "סיבה",
   doneSince: (d) => `הושלם מאז ${d}`,
   now: "עכשיו",
@@ -90,17 +96,22 @@ const HE: ReportWords = {
   changeSince: (d) => `מאז ${d}:`,
   changeTitle: (d, n) => `מה השתנה מאז ${d} (${n})`,
   changeNone: "אין שינויים",
+  changeReopened: "נפתחה מחדש",
+  changeDueRemoved: (d) => `הוסר תאריך היעד ${d}`,
+  changeDueSet: (d) => `נקבע יעד ל־${d}`,
+  changeOwners: (people) => `אחריות קודמת · ${people}`,
   changeCount: (k, n) => {
     switch (k) {
       case "done": return tasks(n, "הושלמה", "הושלמו");
       case "problem": return n === 1 ? "בעיה חדשה אחת" : `${n} בעיות חדשות`;
       case "solved": return tasks(n, "נפתרה", "נפתרו");
-      case "moved": return n === 1 ? "תאריך אחד זז" : `${n} תאריכים זזו`;
+      case "moved": return n === 1 ? "יעד אחד השתנה" : `${n} יעדים השתנו`;
+      case "updated": return tasks(n, "עודכנה", "עודכנו");
       case "added": return tasks(n, "נוספה", "נוספו");
       case "dropped": return tasks(n, "ירדה", "ירדו");
     }
   },
-  changeGroup: (k) => ({ problem: "בעיות חדשות", solved: "נפתרו", moved: "תאריכים שזזו", added: "נוספו", dropped: "ירדו" })[k],
+  changeGroup: (k) => ({ problem: "בעיות חדשות", solved: "נפתרו", moved: "יעדים שהשתנו", updated: "פתיחה מחדש או שינוי אחריות", added: "נוספו", dropped: "ירדו" })[k],
   changeWas: (w) => `היה: ${w}`,
   changeUnblocked: "החסימה הוסרה · המשימה עדיין באיחור",
   // the arrow points from the first date to the second in a right-to-left line
@@ -124,6 +135,7 @@ export function reportWords(lang: ReportLang): ReportWords {
     attention: s.reportAttention,
     task: s.colTask,
     people: s.fieldAssignee,
+    unassigned: s.presetUnassigned,
     reason: s.fieldAttention,
     doneSince: s.doneSince,
     now: s.teamNow,
@@ -149,6 +161,10 @@ export function reportWords(lang: ReportLang): ReportWords {
     changeSince: s.changeSince,
     changeTitle: s.changeTitle,
     changeNone: s.changeNone,
+    changeReopened: s.changeReopened,
+    changeDueRemoved: s.changeDueRemoved,
+    changeDueSet: s.changeDueSet,
+    changeOwners: s.changeOwners,
     changeCount: s.changeCount,
     changeGroup: s.changeGroup,
     changeWas: s.changeWas,

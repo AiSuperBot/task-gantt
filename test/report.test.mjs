@@ -1,5 +1,5 @@
 // Tests for the status report: what changed since the last one, and its Markdown and Confluence forms
-import { readShots, lastShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt, plainHeadline, fillPage, pageTemplate, wikiLozenge, copyOf, pagePictures, wikiImage } from "./report.mjs";
+import { readShots, earlierShots, comparedShot, keepShots, diffShots, reportMarkdown, reportWiki, wikiText, validMacro, moveShots, openAsks, headlinePrompt, plainHeadline, fillPage, pagePreview, pageTemplate, wikiLozenge, copyOf, pagePictures, wikiImage } from "./report.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -29,13 +29,27 @@ check("readShots keeps well-formed reports only", shots.length === 2);
 check("readShots drops malformed tasks", shots[0].tasks.length === 1 && shots[0].tasks[0].name === "A");
 check("readShots drops an unknown health", shots[1].health === undefined && shots[0].health === "onTrack");
 check("readShots: not a list → nothing", readShots({ day: "2026-12-03" }).length === 0 && readShots(null).length === 0);
-check("lastShot: the newest before today, never today's own", lastShot(shots, "2026-12-03").day === "2026-11-26");
-check("lastShot: nothing earlier → none", lastShot(shots, "2026-11-26") === undefined);
+check("comparedShot: the newest before today, never today's own", comparedShot(shots, "2026-12-03").day === "2026-11-26");
+check("comparedShot: nothing earlier → none", comparedShot(shots, "2026-11-26") === undefined);
 const kept = keepShots(shots, { day: "2026-12-03", tasks: [] });
-check("keepShots: the one compared with, then the new one", kept.map((s) => s.day).join() === "2026-11-26,2026-12-03");
+check("keepShots: the earlier one, then the new one", kept.map((s) => s.day).join() === "2026-11-26,2026-12-03");
 const again = keepShots(kept, { day: "2026-12-03", health: "atRisk", tasks: [] });
 check("keepShots: a second send the same day replaces it and keeps the anchor", again.length === 2 && again[0].day === "2026-11-26" && again[1].health === "atRisk");
 check("keepShots: the first report keeps itself only", keepShots([], { day: "2026-12-03", tasks: [] }).length === 1);
+// a report copied by mistake on the 9th, between the weekly ones of the 3rd and the 10th
+const days = (list) => list.map((s) => s.day.slice(8)).join();
+const sent = (day, since) => ({ day: `2026-12-${day}`, tasks: [], ...(since ? { since: `2026-12-${since}` } : {}) });
+const slip = keepShots([sent("03")], sent("09", "03"));
+check("earlierShots: every report kept from before today, newest first", days(earlierShots(slip, "2026-12-10")) === "09,03");
+check("comparedShot: the newest unless another is picked", comparedShot(slip, "2026-12-10").day === "2026-12-09" && comparedShot(slip, "2026-12-10", "2026-12-03").day === "2026-12-03");
+check("comparedShot: a day picked that isn't kept → the newest", comparedShot(slip, "2026-12-10", "2026-12-01").day === "2026-12-09");
+const fixed = keepShots(slip, sent("10", "03"));
+check("comparedShot: a second copy the same day compares with the one picked for the first", comparedShot(fixed, "2026-12-10").day === "2026-12-03");
+check("comparedShot: from the next day on, with that day's report", comparedShot(fixed, "2026-12-11").day === "2026-12-10");
+const many = ["01", "02", "03", "04", "05", "06", "07", "08"].reduce((list, day) => keepShots(list, sent(day)), []);
+check("keepShots: the last five before the new one, no more", days(many) === "07,06,05,04,03,08" && days(keepShots(many, sent("08", "03"))) === "07,06,05,04,03,08");
+check("readShots keeps the day compared with, and drops one that is no day", readShots([sent("10", "03")])[0].since === "2026-12-03" && !("since" in readShots([{ ...sent("10"), since: "last week" }])[0]));
+check("moveShots keeps the day compared with", moveShots([{ ...sent("10", "03"), tasks: [t("A")] }], "Team/Ops", "Team/Core")[0].since === "2026-12-03");
 
 // ── what changed ──
 const before = {
@@ -97,6 +111,16 @@ check("dropped: cancelled, and gone from the board", ch.dropped.map((d) => `${d.
   check("dropped: a task split into subtasks (still on the board) isn't", split.dropped.map((d) => d.name).join() === "Old export");
 }
 check("order: problems, solved, moved, added", ch.list.map((c) => c.kind).join() === "problem,problem,problem,solved,moved,added");
+{
+  const compare = (a,b) => diffShots({day:before.day,tasks:[t("A",a)]},{day:now.day,tasks:[t("A",b)]},cal).list;
+  check("reopening is a change", compare({group:"completed"},{})[0]?.reopened === true);
+  check("no deadline is invented when one is removed", compare({end:"2026-12-10"},{})[0]?.from === "2026-12-10" && !compare({end:"2026-12-10"},{})[0].to);
+  check("a deadline set for the first time is a change", compare({},{end:"2026-12-10"})[0]?.to === "2026-12-10");
+  check("a handoff identifies the old owners even for an unassigned task", compare({people:[]},{people:["Dana"]})[0]?.priorPeople?.length === 0);
+  check("reordering the same owners is quiet", compare({people:["Noa","Dana"]},{people:["Dana","Noa"]}).length === 0);
+  const many = compare({group:"completed",end:"2026-12-09"},{people:["Noa"],problems:["blocked"]});
+  check("a newly blocked reopened task with an owner and deadline change appears once", many.length === 1 && many[0].kind === "problem" && many[0].reopened && many[0].priorPeople[0] === "Dana" && many[0].from === "2026-12-09");
+}
 check("an earlier date is a negative shift", diffShots({ day: "2026-11-26", tasks: [t("X", { end: "2026-12-07" })] }, { day: "2026-12-03", tasks: [t("X", { end: "2026-11-30" })] }, cal).list[0].shift === -5);
 
 // ── Markdown ──
@@ -244,6 +268,15 @@ check("wiki: a macro parameter keeps no separators", reportWiki({ ...doc, health
   check("page: a field its list doesn't have stays as written, like a value's name with a full stop after it, and no built-in name is a field", fill("|$ask.txet|$ask.since|").split("\n")[0] === "|$ask.txet| |" && fill("$health.Next $constructor.x $toString") === "At risk.Next $constructor.x $toString");
   check("page: a value is never read for fields itself", fillPage("$a $l.x", { values: { a: "$b $l.x", b: "no" }, lists: { l: [{ x: "$a" }] } }) === "$b $l.x $a");
   check("page: the template is the note's first code block, else the note without its properties", pageTemplate("# Notes\n\n```\n{x}\n$a\n```\nmore\n```\nno\n```\n") === "{x}\n$a" && pageTemplate("---\na: 1\n---\n{x}\n") === "{x}\n" && pageTemplate("{x}") === "{x}");
+  // the filled page as the report window shows it (Markdown)
+  const seen = pagePreview(["{site-macro}", "h2. People:", "{ui-expand:title=This sprint (2)|borderColor=#168f16}", "||Task||Status||", `|${wikiText("Fix [a] | b")}|${wikiLozenge("In progress", "Blue")}|`, "| | |", "{ui-expand}", "{info}", " ", "{info}", "*Since:* 2 moved", "{site-macro}"].join("\n")).split("\n");
+  check("page preview: a table keeps its heading row, its cells and an empty row, inside an open callout", seen.includes("> [!note] This sprint (2)") && seen.includes("> | Task | Status |") && seen.includes("> | --- | --- |") && seen.includes(`> | ${wikiText("Fix [a] | b")} | <span class="ogantt-lozenge is-blue">In progress</span> |`) && seen.includes("> |  |  |"));
+  check("page preview: headings and bold text are drawn, and a macro only the site knows leaves its content alone", seen.includes("## People:") && seen.includes("<strong>Since:</strong> 2 moved") && !seen.join().includes("site-macro"));
+  check("page preview: a box closes before what follows it", seen.indexOf("<strong>Since:</strong> 2 moved") > seen.indexOf("> [!info] &nbsp;") && seen[seen.indexOf("<strong>Since:</strong> 2 moved") - 1] === "");
+  check("page preview: a table without a heading row still is one", pagePreview("|a|b|") === "\n|  |  |\n| --- | --- |\n| a | b |");
+  check("page preview: pictures and links keep their addresses, line breaks break", pagePreview("!https://x.example/a.png|width=80! [Plan|https://x.example/p] a\\\\b") === '<img src="https://x.example/a.png" width="80"> [Plan](<https://x.example/p>) a<br>b');
+  check("page preview: monospace keeps its words", pagePreview("Run {{npm test}} first") === "Run <code>npm test</code> first");
+  check("page preview: nothing on the page is read as HTML, a tag or an embed", pagePreview('<img src=x> #tag `x` ![[Note]] %%y%% !https://x.example/"onerror=1!') === '&#60;img src&#61;x&#62; &#35;tag &#96;x&#96; ![Note] &#37;&#37;y&#37;&#37; !https://x.example/"onerror&#61;1!');
   const pics = pagePictures({ photos: { Dana: "https://wiki.example/pics/dana.png", Eli: 7, Noa: " https://x.example/a b!|c.png " }, photo_width: "64" });
   check("page: pictures are read by name from the note's properties, with their width; what isn't an address is left out", pics.of.Dana === "https://wiki.example/pics/dana.png" && !("Eli" in pics.of) && pics.width === 64 && Object.keys(pagePictures({ photos: ["x"], photo_width: -3 }).of).length === 0 && pagePictures(undefined).width === undefined);
   check("page: a picture is wiki markup with its width, nothing without an address, and its address can't end the markup", wikiImage(pics.of.Dana, pics.width) === "!https://wiki.example/pics/dana.png|width=64!" && wikiImage("") === "" && wikiImage(pics.of.Noa) === "!https://x.example/abc.png!");

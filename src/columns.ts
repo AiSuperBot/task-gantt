@@ -5,7 +5,7 @@ import type { GanttSettings } from "./settings";
 import type { Row, Task, CustomField, CustomValue, StatusDef } from "./types";
 import {
   anchorStart,
-  anchorEnd,
+  dueOf,
   writeField,
   writeStatus,
   validCustomFields,
@@ -77,7 +77,7 @@ function dateColumn(id: "start" | "end", label: () => string, anchor: (t: Task) 
       }
       // append the time of day when set; wrap in a span (a bare text node can't ellipsis inside a flex cell)
       const time = id === "start" ? t.startTime : t.endTime;
-      td.createSpan({ cls: "ogantt-td-text", text: formatDate(t[id], fmt) + (time ? ` ${time}` : "") });
+      td.createSpan({ cls: "ogantt-td-text", text: formatDate(anchor(t), fmt) + (time ? ` ${time}` : "") });
     },
     edit: (ctx, cell, row) => openCellDatePicker(ctx, cell, row.task!, id),
     editAria: () => tr().pickDate,
@@ -94,7 +94,7 @@ export const BUILTIN_COLUMNS: ColumnDef[] = [
     sortKey: (t) => t.name.toLowerCase(),
   },
   dateColumn("start", () => tr().colStart, anchorStart),
-  dateColumn("end", () => tr().colDue, anchorEnd),
+  dateColumn("end", () => tr().colDue, dueOf),
   {
     kind: "cell",
     id: "duration",

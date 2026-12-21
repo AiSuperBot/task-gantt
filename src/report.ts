@@ -28,13 +28,15 @@ export interface Ask {
   since: string;
   note?: string;
 }
-// a report as sent (copied or saved): its day, the health picked, the board's tasks, what it asked, and the note it was saved as
+// a report as sent (copied or saved): its day, the health picked, the board's tasks, what it asked, the note it was saved as, and the day
+// of the report it compared with
 export interface ReportShot {
   day: string;
   health?: Health;
   tasks: ShotTask[];
   asks?: Ask[];
   note?: string;
+  since?: string;
 }
 
 const DAY = /^\d{4}-\d\d-\d\d$/;
@@ -52,7 +54,8 @@ export function readShots(v: unknown): ReportShot[] {
       (t.blocker === undefined || typeof t.blocker === "string") && (t.held === undefined || strings(t.held)));
     const asks = Array.isArray(s.asks) ? (s.asks as Ask[]).filter((a) => a && typeof a.text === "string" && typeof a.since === "string" && DAY.test(a.since) &&
       (a.note === undefined || typeof a.note === "string")) : undefined;
-    return [{ day: s.day, health: HEALTHS.includes(s.health) ? s.health : undefined, tasks, ...(asks ? { asks } : {}), ...(typeof s.note === "string" ? { note: s.note } : {}) }];
+    return [{ day: s.day, health: HEALTHS.includes(s.health) ? s.health : undefined, tasks, ...(asks ? { asks } : {}), ...(typeof s.note === "string" ? { note: s.note } : {}),
+      ...(typeof s.since === "string" && DAY.test(s.since) ? { since: s.since } : {}) }];
   });
 }
 
@@ -86,22 +89,33 @@ export function copyOf(name: string): string | undefined {
   return /^(.+) \((?:conflict|your copy|kept) .+ \d{4}-\d\d-\d\d \d{4}(?: \d+)?\)$/.exec(name)?.[1];
 }
 
-// the report a new one compares with: the newest sent before today, so a second copy today (after an edit) still compares with that one
-export function lastShot(shots: ReportShot[], today: string): ReportShot | undefined {
-  return shots.filter((s) => s.day < today).sort((a, b) => b.day.localeCompare(a.day))[0];
+const KEPT = 5; // a month of weekly reports, or a real one behind a few copied by mistake
+
+// the reports a new one can compare with: the last ones sent before today, newest first
+export function earlierShots(shots: ReportShot[], today: string): ReportShot[] {
+  return shots.filter((s) => s.day < today).sort((a, b) => b.day.localeCompare(a.day)).slice(0, KEPT);
 }
 
-// what to keep once `shot` is sent: it and the one it compared with (another send the same day replaces it)
+// the one it compares with: the day picked, else the one today's report compared with (a second copy after an edit compares with the same
+// one), else the newest
+export function comparedShot(shots: ReportShot[], today: string, picked = shots.find((s) => s.day === today)?.since): ReportShot | undefined {
+  const earlier = earlierShots(shots, today);
+  return earlier.find((s) => s.day === picked) ?? earlier[0];
+}
+
+// what to keep once `shot` is sent: the earlier ones and it (another send the same day replaces it)
 export function keepShots(shots: ReportShot[], shot: ReportShot): ReportShot[] {
-  const before = lastShot(shots, shot.day);
-  return before ? [before, shot] : [shot];
+  return [...earlierShots(shots, shot.day), shot];
 }
 
-// one change worth a manager's attention, each task once, strongest first: a new problem, a problem solved, a moved due date, new work.
-// A due date that moved is kept on any of them (from, to and the move in workdays, later positive), so a problem can say it moved too
+// one change worth a manager's attention, each task once, strongest first: a new problem, a problem solved, work reopened or given to other
+// people, a due date moved, set or removed, new work. A due date that changed is kept on any of them (from, to and, when it moved, the move
+// in workdays, later positive), so a problem can say it changed too
 export interface Change {
   path: string;
-  kind: "problem" | "solved" | "moved" | "added";
+  kind: "problem" | "solved" | "moved" | "added" | "updated";
+  reopened?: boolean; // open again after the earlier report had it finished or cancelled
+  priorPeople?: string[]; // its people in the earlier report, when they changed
   was?: string[]; // solved: what it needed then
   unblocked?: boolean; // solved: its blocker cleared while it stays overdue
   from?: string;
@@ -112,7 +126,7 @@ export interface Changes {
   since: string; // the earlier report's day
   health?: Health; // that report's health, when it differs from this one's
   done: string[]; // finished since (open then, or new and already finished)
-  list: Change[]; // new problems, solved, moved, added, in that order
+  list: Change[]; // new problems, solved, reopened or reassigned, moved, added, in that order
   dropped: { name: string; people: string[]; cancelled: boolean }[]; // open then, now cancelled or gone from the board
 }
 
@@ -128,7 +142,7 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
   const pairs = pairUp(before.tasks, now.tasks);
   const was = new Map([...pairs].map(([a, b]) => [b, a] as const));
   const done: string[] = [];
-  const by: Record<Change["kind"], Change[]> = { problem: [], solved: [], moved: [], added: [] };
+  const by: Record<Change["kind"], Change[]> = { problem: [], solved: [], moved: [], updated: [], added: [] };
   for (const t of now.tasks) {
     const p = was.get(t);
     if (t.group === "completed") {
@@ -137,7 +151,12 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
       continue;
     }
     if (t.group === "cancelled") continue; // dropped, below
-    const move = p && open(p.group) && p.end && t.end && p.end !== t.end ? { from: p.end, to: t.end, shift: shift(p.end, t.end, cal) } : {};
+    // a due date moved, set for the first time or removed; work reopened; other people on it
+    const move = p && p.end !== t.end ? { from: p.end, to: t.end, ...(p.end && t.end ? { shift: shift(p.end, t.end, cal) } : {}) } : {};
+    const reopened = p && !open(p.group);
+    const owners = (x: ShotTask) => JSON.stringify([...new Set(x.people)].sort());
+    const handoff = p && owners(p) !== owners(t);
+    const detail = { path: t.path, ...move, ...(reopened ? { reopened: true } : {}), ...(handoff ? { priorPeople: p.people } : {}) };
     const had = !!p && open(p.group) && p.problems.length > 0;
     // news too while it already had a problem: a kind it didn't have (blocked as well as overdue), or something it waits for now that the
     // earlier report didn't name (another reason, another step held up). A step that cleared is no new problem, nor a reason first
@@ -147,10 +166,11 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
     const worse = had && (t.problems.some((k) => !p!.problems.includes(k)) || (t.problems.includes("blocked") && p!.problems.includes("blocked") && another));
     // and good news while one stays: blocked and overdue then, no longer blocked but still overdue
     const unblocked = had && p!.problems.includes("blocked") && p!.problems.includes("overdue") && !t.problems.includes("blocked") && t.problems.includes("overdue");
-    if (t.problems.length && (!had || worse)) by.problem.push({ path: t.path, kind: "problem", ...move });
-    else if (!t.problems.length && had) by.solved.push({ path: t.path, kind: "solved", was: p!.problems, ...move });
-    else if (unblocked) by.solved.push({ path: t.path, kind: "solved", was: ["blocked"], unblocked: true, ...move });
-    else if ("from" in move) by.moved.push({ path: t.path, kind: "moved", ...move });
+    if (t.problems.length && (!had || worse)) by.problem.push({ ...detail, kind: "problem" });
+    else if (!t.problems.length && had) by.solved.push({ ...detail, kind: "solved", was: p!.problems });
+    else if (unblocked) by.solved.push({ ...detail, kind: "solved", was: ["blocked"], unblocked: true });
+    else if (reopened || handoff) by.updated.push({ ...detail, kind: "updated" });
+    else if ("from" in move) by.moved.push({ ...detail, kind: "moved" });
     else if (!p) by.added.push({ path: t.path, kind: "added" });
   }
   // `live`: the board's tasks now. One that is no card any more but still there (split into subtasks, which are the cards now) wasn't dropped
@@ -163,7 +183,7 @@ export function diffShots(before: ReportShot, now: ReportShot, cal: WorkCalendar
     since: before.day,
     health: before.health && now.health && before.health !== now.health ? before.health : undefined,
     done,
-    list: [...by.problem, ...by.solved, ...by.moved, ...by.added],
+    list: [...by.problem, ...by.solved, ...by.updated, ...by.moved, ...by.added],
     dropped,
   };
 }
@@ -345,6 +365,63 @@ export function fillPage(template: string, d: PageData): string {
     });
     if (list) out.push(...d.lists[list].map(fill));
     else out.push(fill());
+  }
+  return out.join("\n");
+}
+
+// The filled page as Markdown, for the report window's preview only (a copy is the markup itself). It draws what such a page is made of:
+// headings, tables, lists, panels and Expand macros (as open callouts), status lozenges, monospace, links and pictures. Any other macro loses its
+// braces and keeps its content, as only its site knows what it looks like. Nothing in the page reaches the preview as HTML or Markdown
+const BOX: Record<string, string> = { info: "info", tip: "success", note: "warning", warning: "danger", panel: "note", expand: "note", "ui-expand": "note" };
+const macroParams = (s = ""): Record<string, string> => Object.fromEntries(s.split("|").map((p) => (p.includes("=") ? [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] : ["title", p])));
+export function pagePreview(page: string): string {
+  const inline = (s: string): string =>
+    s.replace(/&#\d+;|\{\{(.+?)\}\}|\{status:([^}]*)\}|\{[^}]*\}|!(https?:[^!|\s"]+)(?:\|(?:width=(\d+))?[^!|]*)?!|\[(?:([^\]|]*)\|)?([^\]|]+)\]|\*([^*|]+)\*|\\\\|[<>`#$=%~]/g,
+      (m: string, mono?: string, status?: string, picture?: string, width?: string, label?: string, to?: string, bold?: string) => {
+        if (m.startsWith("&#")) return m;
+        if (mono !== undefined) return `<code>${inline(mono)}</code>`;
+        if (status !== undefined) {
+          const { title = "", colour = "" } = macroParams(status);
+          return `<span class="ogantt-lozenge is-${/^(green|blue|yellow|red)$/i.test(colour) ? colour.toLowerCase() : "grey"}">${inline(title)}</span>`;
+        }
+        if (picture) return `<img src="${picture}"${width ? ` width="${width}"` : ""}>`;
+        if (to) return /^https?:[^\s<>]+$/.test(to) ? `[${inline(label || to)}](<${to}>)` : inline(label || to);
+        if (bold) return `<strong>${inline(bold)}</strong>`;
+        return m[0] === "{" ? "" : m[0] === "\\" ? "<br>" : `&#${m.charCodeAt(0)};`;
+      });
+  const out: string[] = [];
+  const open: string[] = []; // the panels and Expand macros around the line
+  let table = false;
+  const put = (s: string) => out.push("> ".repeat(open.length) + s);
+  for (const line of page.split(/\r?\n/).map((l) => l.trim())) {
+    const row = line.startsWith("|");
+    if (table && !row) put("");
+    if (row) {
+      const cells = inline(line).replace(/\|\|/g, "|").replace(/^\||\|$/g, "").split("|");
+      const rule = `|${" --- |".repeat(cells.length)}`;
+      const head = line.startsWith("||");
+      if (!table) put("");
+      if (!table && !head) put(`|${"  |".repeat(cells.length)}`), put(rule); // Markdown has no table without a heading row
+      put(`| ${cells.map((c) => c.trim()).join(" | ")} |`);
+      if (!table && head) put(rule);
+      table = true;
+      continue;
+    }
+    table = false;
+    const macro = /^\{(?!status:)([\w-]+)(?::([^}]*))?\}$/.exec(line);
+    const heading = /^h([1-6])\.\s+(.*)$/.exec(line);
+    const item = /^([*#-]+)\s+(.*)$/.exec(line);
+    if (macro && open[open.length - 1] === macro[1]) {
+      open.pop();
+      put("");
+    } else if (macro && Object.prototype.hasOwnProperty.call(BOX, macro[1])) {
+      put("");
+      put(`> [!${BOX[macro[1]]}] ${inline(macroParams(macro[2]).title ?? "") || "&nbsp;"}`);
+      open.push(macro[1]);
+    } else if (macro) continue;
+    else if (heading) put(""), put(`${"#".repeat(+heading[1])} ${inline(heading[2])}`), put("");
+    else if (item) put(`${"    ".repeat(item[1].length - 1)}${item[1].endsWith("#") ? "1." : "-"} ${inline(item[2])}`);
+    else put(inline(line));
   }
   return out.join("\n");
 }

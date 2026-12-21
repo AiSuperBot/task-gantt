@@ -111,6 +111,12 @@ const without = compare(null, current, options);
 assert.ok(without.flags.includes("no snapshot"));
 assert.equal(without.total.added, 0);
 assert.ok(without.rows.every(r => r.outcome !== "late" || r.slip > 0), "without a saved plan, slips are measured against each task's own plan");
+// a task with only a start date has no due date (its end is copied from the start): finished after its start it is on time, open it is never past due
+const startOnly = (fields = {}) => task("Start only", { end: "2026-12-01", endFilled: true, ...fields });
+const finishedLater = startOnly({ status: "done", completed: "2026-12-03" });
+assert.deepEqual([compare(null, [finishedLater], options).rows[0].outcome, compare(null, [finishedLater], options).rows[0].slip, compareSets([startOnly()], [finishedLater]).rows[0].outcome],
+  ["onTime", null, "onTime"], "a task with only a start date is never late, with or without a saved plan");
+assert.equal(compare(null, [startOnly()], options).total.pastDue, 0, "a task with only a start date is never past due");
 // each task against its own plan: the due date before its first extension
 const pushed = compare(null, [task("נדחה פעמיים", { end: "2026-12-14", planned: "2026-12-08", extensions: 2, status: "done", completed: "2026-12-14" })], options).rows[0];
 assert.deepEqual([pushed.plannedEnd, pushed.outcome, pushed.slip, pushed.extensions], ["2026-12-08", "late", 4, 2], "finished on its extended date is still late against its plan");

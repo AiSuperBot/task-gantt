@@ -52,6 +52,8 @@ const ALL = [A, B, C, M];
 check("name: case-insensitive", sorted(ALL, settings("name")) === "A-task,b-task,c-task,mile");
 check("start: undated last, milestone by due date", sorted(ALL, settings("start")) === "A-task,b-task,mile,c-task");
 check("end", sorted(ALL, settings("end")) === "mile,b-task,A-task,c-task");
+check("end: a task with only a start date has no due date, so it sorts with the undated",
+  sorted([...ALL, task({ name: "s-task", start: "2024-03-03", end: "2024-03-03", endFilled: true })], settings("end")) === "mile,b-task,A-task,c-task,s-task");
 check("progress: unset before 0%", sorted(ALL, settings("progress")) === "c-task,mile,A-task,b-task");
 check("assignee: case-insensitive, unset first", sorted(ALL, settings("assignee")) === "c-task,mile,A-task,b-task");
 check("status: configured order, unknown/unset last", sorted([A, B, C], settings("status")) === "A-task,b-task,c-task");

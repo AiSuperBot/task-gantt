@@ -45,10 +45,12 @@ import {
   newStatus,
   anchorStart,
   anchorEnd,
+  dueOf,
   statusGroupOf,
   isBare,
   lastStatus,
   writeStatusLine,
+  resolveLink,
 } from "./model";
 import { autoStatusChanges, autoStatusTargets, keptBySteps, cascadeDates, depViolated, endForDuration, isWorkday, keepDurationOnStartChange, offDayGradient, parseDuration, prevWorkday, scheduleOptions, successorClosure, taskDuration, weekStart, workdaysBetween, wouldLoop } from "./schedule";
 import { addBlockedStep, stepAction } from "./steps";
@@ -75,7 +77,7 @@ import {
 import { distinctColors, hashColor, inkOn, resolveTagColor } from "./colors";
 import { closePopovers, openPopover, paletteInto, pickColor, pickIcon } from "./popover";
 import { ConfirmModal, PickModal, ChoiceModal, ReportModal, Health, type ReportFormat, type ReportInput } from "./modals";
-import { copyOf, diffShots, fillPage, pagePictures, wikiImage, type PagePictures, headlinePrompt, keepShots, lastShot, openAsks, pageTemplate, plainHeadline, readShots, reportMarkdown, reportWiki, wikiLozenge, wikiPanel, wikiText, type Ask, type Change, type Changes, type Line, type PageData, type ReportDoc, type ReportShot } from "./report";
+import { copyOf, diffShots, earlierShots, fillPage, pagePictures, wikiImage, type PagePictures, headlinePrompt, keepShots, comparedShot, openAsks, pageTemplate, plainHeadline, readShots, reportMarkdown, reportWiki, wikiLozenge, wikiPanel, wikiText, type Ask, type Change, type Changes, type Line, type PageData, type ReportDoc, type ReportShot } from "./report";
 import { reportWords, type ReportWords } from "./report-words";
 import { causesPrompt, insights, type Insight, type Tally, type Unit } from "./insights";
 import { renderReply } from "./ai-view";
@@ -1441,7 +1443,7 @@ export class GanttView extends ItemView {
   // In the words of `lang` (the interface stays English, whatever happens while building). `carried`: asks still open from an earlier
   // report, whose first day the report shows; `shot`: the board as this report sees it (one capture for what it says and what is kept).
   // `page`: the same facts as the fields of a Confluence page template (report.ts fillPage), worked out only when asked for
-  private reportParts({ health, headline, asks: needs, changes, lang }: ReportInput, carried: Ask[] = [], shot = this.reportShot(health)): { doc: ReportDoc; page: (pictures?: PagePictures) => PageData } {
+  private reportParts({ health, headline, asks: needs, changes, since: picked, lang }: ReportInput, carried: Ask[] = [], shot = this.reportShot(health)): { doc: ReportDoc; page: (pictures?: PagePictures) => PageData } {
     const w = reportWords(lang);
     const { statuses, dateFormat, autoStatus } = this.plugin.settings;
     const today = this.today();
@@ -1456,13 +1458,13 @@ export class GanttView extends ItemView {
     const [from, to] = this.window();
     const { notStarted, started } = autoStatusTargets(statuses, autoStatus);
     const sec = reportSections(tasks, statuses, notStarted, (t) => asks(t).length > 0, from, to);
-    // what changed since the last report sent before today, measured against what that report saw
-    const before = changes ? lastShot(this.shots(), dayToStr(today)) : undefined;
+    // what changed since the last report sent before today (or the one picked), measured against what that report saw
+    const before = changes ? comparedShot(this.shots(), dayToStr(today), picked) : undefined;
     const live = new Set(this.tasks.filter((t) => !this.disabled.has(t.path)).map((t) => t.path));
     const diff = before && diffShots(before, shot, scheduleOptions(this.plugin.settings).cal, live);
     // names are isolated, so a line starting with a Hebrew name keeps the report's direction
-    const who = (t: Task) => t.assignees.map((a) => isolate(linkLabel(a))).join(", ");
-    const item = (t: Task, detail = "") => `${isolate(t.name)}${t.assignees.length ? ` — ${who(t)}` : ""}${detail ? ` · ${detail}` : ""}`;
+    const who = (t: Task) => t.assignees.map((a) => isolate(linkLabel(a))).join(", ") || w.unassigned;
+    const item = (t: Task, detail = "") => `${isolate(t.name)} — ${who(t)}${detail ? ` · ${detail}` : ""}`;
     const bar = (n: number, total: number) => {
       const on = Math.round((10 * n) / Math.max(1, total));
       return "▰".repeat(on) + "▱".repeat(10 - on);
@@ -1540,8 +1542,8 @@ export class GanttView extends ItemView {
       };
       const count = (t: Task) => (t.cards ? `${t.cards.done}/${t.cards.total}` : t.progress ? `${t.progress}%` : "");
       const row = (t: Task): Record<string, string> => ({
-        project: text(this.projectOf(t) || board), name: text(t.name), people: text(t.assignees.map(linkLabel).join(", ")), step: text(step(t)), steps: count(t),
-        status: lozenges(t), start: day(anchorStart(t)), due: day(anchorEnd(t)), done: day(t.completed), why: text(why(t)), note: text(slip(t)),
+        project: text(this.projectOf(t) || board), name: text(t.name), people: text(t.assignees.map(linkLabel).join(", ") || w.unassigned), step: text(step(t)), steps: count(t),
+        status: lozenges(t), start: day(anchorStart(t)), due: day(dueOf(t)), done: day(t.completed), why: text(why(t)), note: text(slip(t)),
         remark: text(why(t) || slip(t)), tags: text(t.tags.join(", ")), new: fresh.has(t.path) ? wikiLozenge(w.isNew) : "",
       });
       const open = tasks.filter((t) => isOpen(t, statuses));
@@ -1606,19 +1608,23 @@ export class GanttView extends ItemView {
   // what changed since the last report, in the report's words: one line of counts, then each change under its kind, each task once
   private changeBlock(c: Changes, w: ReportWords, date: (d: string) => string, item: (t: Task, detail?: string) => string, why: (t: Task) => string): NonNullable<ReportDoc["changes"]> {
     const byPath = new Map(this.tasks.map((t) => [t.path, t] as const));
-    const moved = (x: Change) => (x.from && x.to ? w.changeDue(date(x.from), date(x.to), x.shift ?? 0) : "");
+    const moved = (x: Change) => x.from && x.to ? w.changeDue(date(x.from), date(x.to), x.shift ?? 0)
+      : x.from ? w.changeDueRemoved(date(x.from)) : x.to ? w.changeDueSet(date(x.to)) : "";
     const word: Record<string, string> = { urgent: w.urgent, overdue: w.overdue, blocked: w.blocked };
     const line = (x: Change): Line[] => {
       const t = byPath.get(x.path);
       if (!t) return [];
-      const detail = x.kind === "problem" ? [why(t), moved(x)]
-        : x.kind === "solved" ? [x.unblocked ? w.changeUnblocked : w.changeWas((x.was ?? []).map((e) => word[e] ?? e).join(", ")), moved(x)]
-        : x.kind === "moved" ? [moved(x) + (t.deviation ? `: ${isolate(t.deviation)}` : "")] : [];
+      const detail = [
+        x.reopened ? w.changeReopened : "",
+        x.kind === "problem" ? why(t) : x.kind === "solved" ? (x.unblocked ? w.changeUnblocked : w.changeWas((x.was ?? []).map((e) => word[e] ?? e).join(", "))) : "",
+        moved(x) + (x.from && x.to && x.kind === "moved" && t.deviation ? `: ${isolate(t.deviation)}` : ""),
+        x.priorPeople ? w.changeOwners(x.priorPeople.map(isolate).join(", ") || w.unassigned) : "",
+      ];
       return [{ text: item(t, detail.filter(Boolean).join(" · ")) }];
     };
-    const kinds = ["problem", "solved", "moved", "added"] as const;
+    const kinds = ["problem", "solved", "updated", "moved", "added"] as const;
     const groups = kinds.map((k) => ({ title: w.changeGroup(k), lines: c.list.filter((x) => x.kind === k).flatMap(line) })).filter((g) => g.lines.length);
-    const dropped = c.dropped.map((d) => ({ text: `${isolate(d.name)}${d.people.length ? ` — ${d.people.map(isolate).join(", ")}` : ""} · ${d.cancelled ? w.changeCancelled : w.changeGone}` }));
+    const dropped = c.dropped.map((d) => ({ text: `${isolate(d.name)} — ${d.people.map(isolate).join(", ") || w.unassigned} · ${d.cancelled ? w.changeCancelled : w.changeGone}` }));
     if (dropped.length) groups.push({ title: w.changeGroup("dropped"), lines: dropped });
     const n = groups.reduce((sum, g) => sum + g.lines.length, 0);
     const counts = ([["done", c.done.length], ...kinds.map((k) => [k, c.list.filter((x) => x.kind === k).length] as const), ["dropped", c.dropped.length]] as [ChangeWord, number][])
@@ -1648,7 +1654,7 @@ export class GanttView extends ItemView {
         project: this.projectOf(t),
         people: t.assignees.map(linkLabel),
         group: statusGroupOf(statuses, t.status) ?? "active",
-        end: t.endFilled ? undefined : anchorEnd(t), // a filled-in end is a drawing aid, not a due date
+        end: dueOf(t),
         done: t.completed,
         problems: this.exceptionsOf(t).filter((e) => ATTENTION.includes(e)),
         ...(t.blocker ? { blocker: t.blocker } : {}),
@@ -1674,7 +1680,7 @@ export class GanttView extends ItemView {
       keep: (saved) => {
         note = saved ?? note;
         // an ask first saved in this report keeps this note as its own: a tick there closes it, however many reports carry it
-        this.remember({ ...shot, asks: asks.map((a) => (a.note || !note ? a : { ...a, note })), ...(note ? { note } : {}) });
+        this.remember({ ...shot, since: input.since, asks: asks.map((a) => (a.note || !note ? a : { ...a, note })), ...(note ? { note } : {}) });
       },
     };
   }
@@ -1684,7 +1690,7 @@ export class GanttView extends ItemView {
     return readShots((this.app.loadLocalStorage(SHOTS_KEY) as Record<string, unknown> | null)?.[this.folder]);
   }
 
-  // a report went out (copied or saved): keep what it saw, and the one it compared with (the same report sent again replaces itself, so the
+  // a report went out (copied or saved): keep what it saw, beside the last few before it (the same report sent again replaces itself, so the
   // baseline moves once). Boards that are gone are forgotten
   private remember(shot: ReportShot): void {
     const all = { ...((this.app.loadLocalStorage(SHOTS_KEY) as Record<string, unknown> | null) ?? {}) };
@@ -2124,7 +2130,7 @@ export class GanttView extends ItemView {
   private async openReportNow(): Promise<void> {
     const { statuses, dateFormat, ai } = this.plugin.settings;
     const shots = this.shots();
-    const before = lastShot(shots, dayToStr(this.today()));
+    const today = dayToStr(this.today());
     const latest = [...shots].sort((a, b) => b.day.localeCompare(a.day))[0];
     const folder = isLead(this.app) ? localText(this.app, REPORT_FOLDER_KEY) : "";
     // the last report's note and the first note of each of its asks are read for ticks; an ask in no note that can be read (only copied,
@@ -2143,15 +2149,17 @@ export class GanttView extends ItemView {
     }).map((t) => `${isolate(t.name)} (${t.assignees.length ? tr().reportAskWho(t.assignees.map((a) => isolate(linkLabel(a))).join(", ")) : tr().reportNoOwner})`);
     // the Confluence copy as a page of the team's own, where the lead named its template note (with or without ".md")
     const pagePath = isLead(this.app) ? localText(this.app, CONFLUENCE_PAGE_KEY) : "";
-    const pageNote = pagePath ? this.app.vault.getAbstractFileByPath(pagePath) ?? this.app.vault.getAbstractFileByPath(pagePath + ".md") : null;
-    const template = pageNote instanceof TFile ? pageTemplate(await this.app.vault.read(pageNote)) : undefined;
-    if (pagePath && template === undefined) new Notice(tr().reportNoTemplate(pagePath));
+    const pageNote = pagePath ? resolveLink(this.app, pagePath, "") : null;
+    const template = pageNote ? pageTemplate(await this.app.vault.read(pageNote)) : "";
     // the template note's properties may give each person's picture: its address by name, and a width for all of them
-    const pictures = pageNote instanceof TFile ? pagePictures(this.app.metadataCache.getFileCache(pageNote)?.frontmatter) : undefined;
+    const pictures = pageNote ? pagePictures(this.app.metadataCache.getFileCache(pageNote)?.frontmatter) : undefined;
     new ReportModal(this.app, {
       build: (input) => this.statusReport(input, "markdown", carried),
       capture: (input) => this.captureReport(input, carried, template, pictures),
-      since: before && formatDate(before.day, dateFormat),
+      page: template ? { note: pageNote!.basename, fill: (input) => fillPage(template, this.reportParts(input, carried).page(pictures)) } : undefined,
+      pageMissing: template ? undefined : pagePath,
+      earlier: earlierShots(shots, today).map(({ day }) => ({ day, label: formatDate(day, dateFormat) })),
+      since: comparedShot(shots, today)?.day,
       carried: carried.length ? { texts: carried.map((a) => a.text), since: formatDate(latest!.day, dateFormat) } : undefined,
       missing,
       saveTo: folder || undefined,
@@ -5007,7 +5015,7 @@ export class GanttView extends ItemView {
 
   // the due date a task was planned to: the one before its first extension, else its due date (none for a start-only day)
   private plannedDue(t: Task): string | undefined {
-    return t.planned ?? (t.endFilled ? undefined : anchorEnd(t));
+    return t.planned ?? dueOf(t);
   }
 
   // the workdays a finished task was done after its plan (0 on plan, early or still open)

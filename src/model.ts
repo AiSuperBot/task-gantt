@@ -217,7 +217,7 @@ function normalizeTags(v: unknown): string[] {
 }
 
 // resolve a wikilink, markdown link, or raw path
-function resolveLink(app: App, raw: string, sourcePath: string): TFile | null {
+export function resolveLink(app: App, raw: string, sourcePath: string): TFile | null {
   let inner = raw.trim();
   const md = inner.match(/\]\(([^)]+)\)/); // [text](path)
   if (md) {
@@ -386,7 +386,11 @@ export function anchorStart(t: Task): string | undefined {
   return t.milestone ? t.end ?? t.start : t.start;
 }
 export function anchorEnd(t: Task): string | undefined {
-  return t.milestone ? t.end ?? t.start : t.end ?? t.start;
+  return t.end ?? t.start;
+}
+// the due date: none for a task with only a start date (its end is copied from the start, to draw it)
+export function dueOf(t: Task): string | undefined {
+  return t.endFilled ? undefined : anchorEnd(t);
 }
 
 // folder tree node

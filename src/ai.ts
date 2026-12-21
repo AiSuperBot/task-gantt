@@ -4,7 +4,7 @@
 // the board applies a proposal only after the user approves it, as one undoable step.
 import { withTaskLines } from "./actual";
 import type { StatusDef, Task } from "./types";
-import { anchorEnd, anchorStart, bodyOf, GROUP_HINTS, statusGroupOf } from "./model";
+import { anchorEnd, anchorStart, bodyOf, dueOf, GROUP_HINTS, statusGroupOf } from "./model";
 import { addWorkdays, cascadeDates, endForDuration, keepDurationOnStartChange, nextWorkday, taskDuration, weekday, workdaysBetween, ScheduleOptions } from "./schedule";
 import { dayIndex, dayToStr } from "./timeline";
 import { linkLabel } from "./links";
@@ -406,7 +406,7 @@ function relative(b: AiBoard, iso: string): string {
 
 // a task's dates in words: when it starts or started, and when it ends, ended or was due
 function when(b: AiBoard, t: Task): string | undefined {
-  const [s, e] = [anchorStart(t), anchorEnd(t)];
+  const [s, e] = [anchorStart(t), dueOf(t)];
   const open = ["active", "deferred"].includes(statusGroupOf(b.statuses, t.status) ?? "active");
   const past = (d: string) => dayIndex(d) < b.today;
   const w = b.hebrew
@@ -419,7 +419,7 @@ function when(b: AiBoard, t: Task): string | undefined {
 
 function row(b: AiBoard, t: Task): Record<string, unknown> {
   const waits = t.deps.map((d) => b.tasks.find((x) => x.path === d.path)?.name).filter(Boolean);
-  const r: Record<string, unknown> = { task: t.name, project: projectOf(t) || undefined, assignees: t.assignees.map(linkLabel), status: statusLabel(b, t.status) || undefined, start: anchorStart(t), end: anchorEnd(t), when: when(b, t) };
+  const r: Record<string, unknown> = { task: t.name, project: projectOf(t) || undefined, assignees: t.assignees.map(linkLabel), status: statusLabel(b, t.status) || undefined, start: anchorStart(t), end: dueOf(t), when: when(b, t) };
   if (t.progress) r.progress = `${t.progress}%`;
   if (t.deviation) r.deviation = t.deviation;
   if (t.extensions) Object.assign(r, { planned_due: t.planned, due_extended: t.extensions }); // so "what keeps slipping?" has an answer

@@ -1,6 +1,6 @@
 // Filter matching and group remapping (pure functions extracted from the view)
 import { Task, Filter, FilterMatch, StatusDef } from "./types";
-import { anchorStart, anchorEnd, statusGroupOf } from "./model";
+import { anchorStart, dueOf, statusGroupOf } from "./model";
 import { dayIndex, matchDate } from "./timeline";
 import { linkLabel } from "./links";
 
@@ -9,7 +9,7 @@ export type GroupBy = "folder" | "status" | "assignee" | "tag";
 // does one unified filter match a task
 export function matchFilter(t: Task, f: Filter, statuses: StatusDef[], today: number): boolean {
   if (f.kind === "date") {
-    const iso = f.field === "start" ? anchorStart(t) : anchorEnd(t);
+    const iso = f.field === "start" ? anchorStart(t) : dueOf(t);
     return matchDate(iso ? dayIndex(iso) : undefined, f, today);
   }
   // text (name): case-insensitive; empty query = no effect
@@ -75,7 +75,7 @@ export function applyFilters(tasks: Task[], filters: Filter[], match: FilterMatc
 
 // overdue = due before today and neither completed nor cancelled (the due date read as the Overdue preset reads it)
 export function isOverdue(t: Task, statuses: StatusDef[], today: number): boolean {
-  const end = anchorEnd(t);
+  const end = dueOf(t);
   return !!end && dayIndex(end) < today && isOpen(t, statuses);
 }
 

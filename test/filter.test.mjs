@@ -116,6 +116,7 @@ const due = (end, status) => task({ name: "o", end, status });
 const OCT1 = Date.UTC(2024, 9, 1) / 864e5;
 check("overdue: due before today and still open", isOverdue(due("2024-09-30", "todo"), STATUSES, OCT1));
 check("overdue: no status counts as open", isOverdue(due("2024-09-30"), STATUSES, OCT1));
+check("start only: the drawn end is no deadline", !isOverdue({...due("2024-09-30"),endFilled:true}, STATUSES, OCT1));
 check("not overdue: completed or cancelled",
   !isOverdue(due("2024-09-30", "done"), STATUSES, OCT1) && !isOverdue(due("2024-09-30", "drop"), STATUSES, OCT1));
 check("not overdue: due today, or no dates", !isOverdue(due("2024-10-01", "todo"), STATUSES, OCT1) && !isOverdue(task({ name: "n" }), STATUSES, OCT1));

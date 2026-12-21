@@ -2331,7 +2331,7 @@ button.ogantt-close-task:not(.mod-cta) {
 }
 
 /* keyboard focus always shows, with one outline for stripped buttons, rows and button-like elements alike */
-:is(.ogantt-board, .ogantt-popover) :is(button, [role="button"], [tabindex]):focus-visible {
+:is(.ogantt-board, .ogantt-popover, .ogantt-report) :is(button, [role="button"], [tabindex]):focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;
   box-shadow: none;
@@ -2858,6 +2858,14 @@ button.ogantt-sprint:hover {
 .ogantt-report-switch .checkbox-container {
   flex: none;
 }
+/* with several earlier reports the day is a menu: drawn as the Insights period is, in the switch's own words */
+.ogantt-report button.ogantt-report-since {
+  font: inherit;
+  color: inherit;
+}
+.ogantt-report button.ogantt-report-since:disabled {
+  cursor: default;
+}
 /* the preview reads like the note it becomes: a sheet with a quiet ring, scrolling inside the dialog */
 .ogantt-report-preview {
   max-height: min(60vh, 560px);
@@ -2884,6 +2892,34 @@ button.ogantt-sprint:hover {
   --table-text-size: var(--font-ui-small);
   --table-header-size: var(--font-ui-small);
   width: 100%;
+}
+/* the previewed Confluence page runs in the report's direction throughout, as it does in its macro there (Obsidian guesses line by line) */
+.ogantt-report-preview.is-page [dir="auto"] {
+  direction: inherit;
+  unicode-bidi: isolate;
+}
+/* a status lozenge on the previewed Confluence page, in the colours its Status macro has */
+.ogantt-lozenge {
+  --lozenge: var(--mono-rgb-100);
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: rgba(var(--lozenge), 0.22);
+  font-size: 0.85em;
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+.ogantt-lozenge.is-green {
+  --lozenge: var(--color-green-rgb);
+}
+.ogantt-lozenge.is-blue {
+  --lozenge: var(--color-blue-rgb);
+}
+.ogantt-lozenge.is-yellow {
+  --lozenge: var(--color-yellow-rgb);
+}
+.ogantt-lozenge.is-red {
+  --lozenge: var(--color-red-rgb);
 }
 /* the footer: the report's words and its form for a copy on the left, the actions on the right; under them how to paste into Confluence,
    and once the report is out, what happened to it */
@@ -3478,7 +3514,8 @@ button.ogantt-whoami-person {
   gap: 2px;
   min-width: 0;
 }
-.ogantt-ins button.ogantt-ins-pick {
+.ogantt-ins button.ogantt-ins-pick,
+.ogantt-report button.ogantt-report-since {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3491,7 +3528,8 @@ button.ogantt-whoami-person {
   box-shadow: none;
   cursor: pointer;
 }
-.ogantt-ins button.ogantt-ins-pick:hover {
+.ogantt-ins button.ogantt-ins-pick:hover,
+.ogantt-report button.ogantt-report-since:enabled:hover {
   background: var(--background-modifier-hover);
 }
 .ogantt-ins-period {

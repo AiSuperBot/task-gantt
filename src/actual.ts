@@ -1,5 +1,5 @@
 import type { Task, StatusDef, StatusGroup } from "./types";
-import { anchorEnd, anchorStart, sprintTag, statusGroupOf } from "./model";
+import { anchorStart, dueOf, sprintTag, statusGroupOf } from "./model";
 import { isSprint } from "./lanes";
 import { dayIndex, dayToStr } from "./timeline";
 import { buildWorkPlan, type PlanPeriod } from "./workplan";
@@ -21,7 +21,7 @@ export function planTask(task: Task, statuses: StatusDef[]): PlanTask {
     path: task.path, name: task.name, project: task.groups[0] ?? "", assignees: [...task.assignees],
     status: statuses.find(s => s.id === task.status)?.label ?? task.status ?? "",
     statusGroup: statusGroupOf(statuses, task.status) ?? "active",
-    start: anchorStart(task), end: anchorEnd(task), milestone: !!task.milestone, tags: [...task.tags], sprint: isSprint(task), // kept as read: false too, or the tags would decide again
+    start: anchorStart(task), end: dueOf(task), milestone: !!task.milestone, tags: [...task.tags], sprint: isSprint(task), // kept as read: false too, or the tags would decide again
   };
 }
 export function withTaskLines<T>(header: object, tasks: T[]): string {
@@ -128,8 +128,8 @@ export function compare(snapshot: Snapshot|null, tasks: Task[], opts:{period:Pla
   const rows:ActualRow[]=plans.map(p=>{
     const m=matches.get(p), t=m?.task, group=t && mapped.get(t)!.statusGroup;
     // without a saved plan each task is measured against its own: the due date before its first extension, else its due date
-    const plannedEnd=(!snapshot && t?.planned) || (p.end ?? p.start);
-    const due=t && anchorEnd(t), actualEnd=group==="completed" ? t!.completed ?? due : due;
+    const plannedEnd=(!snapshot && t?.planned) || p.end; // a task with only a start date has no due date, so it is never late
+    const due=t && dueOf(t), actualEnd=group==="completed" ? t!.completed ?? due : due;
     const flags:string[]=[];
     if(group==="completed" && !t!.completed) flags.push("no done date");
     const date=group==="completed" ? actualEnd : actualEnd && actualEnd>dayToStr(opts.today) ? actualEnd : dayToStr(opts.today);
