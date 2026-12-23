@@ -62,6 +62,7 @@ import {
   pxPerDay,
   buildTicks,
   buildBands,
+  quarterOf,
   todayIndex,
   formatDate,
   growPad,
@@ -100,6 +101,7 @@ const ROW_H = 30; // shared row height
 // a key pressed while an input method is composing (Enter confirms the conversion and Esc cancels it; neither is meant for us)
 const composing = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
 const HEAD_H = 40; // header height
+const AXIS_CHAR_W = 7; // a letter on the date axis at its widest (px), to know what fits over a month
 const BAR_PAD = 5; // vertical padding inside a row
 const RESIZE_EDGE = 8; // edge-resize hit width
 const MIN_PPD = 2; // minimum px/day in Fit mode
@@ -3897,15 +3899,21 @@ export class GanttView extends ItemView {
     return this.zoom !== "Fit" ? this.zoom : this.ppd >= 24 ? "Day" : this.ppd >= 10 ? "Week" : "Month";
   }
 
-  // the axis ticks and the month (year in Month zoom) bands above, in the UI language's format
+  // the axis ticks and the bands above them, in the UI language's format: each month with its quarter (in Month zoom, the quarters over
+  // the months). A month cut short by the timeline's start, with no room for both, stands alone
   private axisMarks(zoom: ZoomMode): { ticks: Tick[]; bands: Tick[] } {
     const fmt = dateFormat;
     const mo = fmt({ month: "short" });
     const wk = moment.weekdaysMin(); // the UI language's weekdays (Sunday first)
     // a week is named by its first day's number: the month band right above says which month, so it isn't repeated on every tick
     const label = (d: Date, z: ZoomMode) => (z === "Day" ? `${d.getUTCDate()} ${wk[d.getUTCDay()]}` : z === "Week" ? String(d.getUTCDate()) : mo.format(d));
-    const band = zoom === "Month" ? fmt({ year: "numeric" }) : fmt({ year: "numeric", month: "long" });
-    return { ticks: buildTicks(this.range, zoom, this.ppd, label, weekStart(scheduleOptions(this.plugin.settings).cal)), bands: buildBands(this.range, zoom, this.ppd, (d) => band.format(d)) };
+    const over = zoom === "Month" ? fmt({ year: "numeric" }) : fmt({ year: "numeric", month: "long" });
+    const band = (d: Date, width: number) => {
+      const name = over.format(d);
+      const full = zoom === "Month" ? `${quarterOf(d)} ${name}` : `${name} · ${quarterOf(d)}`;
+      return full.length * AXIS_CHAR_W < width ? full : name;
+    };
+    return { ticks: buildTicks(this.range, zoom, this.ppd, label, weekStart(scheduleOptions(this.plugin.settings).cal)), bands: buildBands(this.range, zoom, this.ppd, band) };
   }
 
   // the Today pill shares the month row: a month name it would cover (stuck at the left edge, or starting just before today) moves to just
@@ -3937,7 +3945,7 @@ export class GanttView extends ItemView {
       t.style.left = `${tick.x}px`;
       t.setText(tick.label);
     }
-    // each band is a box as wide as its month (a year in Month zoom); its name sticks to the timeline's left edge, so the month or year in view stays named
+    // each band is a box as wide as its month (a quarter in Month zoom); its name sticks to the timeline's left edge, so the month or quarter in view stays named
     const tw = this.tableWidth();
     bands.forEach((b, k) => {
       const box = axis.createDiv({ cls: "ogantt-band" });

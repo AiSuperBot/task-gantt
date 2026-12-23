@@ -95,6 +95,8 @@ const spans = monthSpans(day("2027-01-01"), 90, (d) => heb.format(new Date(d * 8
 check("1 Shevat 5787 is 9 January 2027", spans[1].name === "שבט" && spans[1].from === 8);
 check("the Shevat header starts at 9 January", near(p1.hebMonths[1].x + p1.hebMonths[1].w + 0.02, right - 8 * dayW));
 check("month gridlines at the Gregorian boundaries", p1.grid.length === 2 && near(p1.grid[0], right - 31 * dayW));
+const halfYear = plan(base, { start: "2027-01-01", end: "2027-06-30", label: "" });
+check("over half a year each month names its quarter", halfYear.months.map((m) => m.text.split(" · ")[1]).join() === "Q1,Q1,Q1,Q2,Q2,Q2");
 
 // ── categories ──
 const t = (o) => task({ name: "x", ...o });
@@ -214,6 +216,20 @@ const para = (text) => mx.split("</a:p>").find((p) => p.includes(`>${text}</a:t>
 const ltr = (text) => para(text).includes('lang="en-US"') && !para(text).includes('rtl="1"');
 const rtl = (text) => para(text).includes('lang="he-IL"') && para(text).includes('rtl="1"');
 check("the deck: a text reads the way its first letter does: English left to right, ✓ and all; Hebrew right to left", ltr("✓ Config cleanup") && ltr("Dana") && rtl("עדכון שרת") && rtl("דנה") && rtl("תוכנית עבודה"));
+
+// a name in two directions: each stretch in the other direction is a run in its own language, or PowerPoint moves its digits (Win11 → 11Win)
+const word = String.fromCodePoint(0x5d0, 0x5d1, 0x5d2);
+const both = plan([
+  task({ name: `${word} Win11 v2.0 (${word} 3)`, start: "2027-01-04", end: "2027-03-26", assignees: ["Dana"] }),
+  task({ name: `API - ${word} 3.5`, start: "2027-01-04", end: "2027-03-26", assignees: ["Eli"] }),
+]);
+const bx = await (await JSZip.loadAsync(await workPlanPptx(both))).file("ppt/slides/slide1.xml").async("string");
+const runsOf = (part) => {
+  const p = bx.split("</a:p>").find((x) => x.includes(`>${part}</a:t>`)) ?? "";
+  return (p.includes('rtl="1"') ? "rtl " : "ltr ") + [...p.matchAll(/<a:rPr lang="([^"]+)".*?<a:t>(.*?)<\/a:t>/gs)].map((m) => `${m[1]}[${m[2]}]`).join("");
+};
+check("the deck: a Latin stretch in a right-to-left name is a run of its own", runsOf("Win11 v2.0") === `rtl he-IL[${word} ]en-US[Win11 v2.0]he-IL[ (${word} 3)]`);
+check("the deck: and the other way round", runsOf("API - ") === `ltr en-US[API - ]he-IL[${word} 3.5]`);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
