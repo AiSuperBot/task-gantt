@@ -266,23 +266,15 @@ export function buildTicks(range: DateRange, zoom: ZoomMode, ppd: number, label:
   return ticks;
 }
 
-// the band above the ticks: a heading at each month (Day/Week) or quarter (Month), plus one at the left edge for the current one.
-// `label` gets the width its heading has
-export function buildBands(range: DateRange, zoom: ZoomMode, ppd: number, label: (d: Date, width: number) => string): Tick[] {
-  const starts: { day: number; major: boolean }[] = [];
+// the band above the ticks: a heading at each month (Day/Week) or year (Month), plus one at the left edge for the current one
+export function buildBands(range: DateRange, zoom: ZoomMode, ppd: number, label: (d: Date) => string): Tick[] {
+  const out: Tick[] = [];
   for (let day = range.min; day <= range.max; day++) {
     const d = new Date(day * MS_PER_DAY);
-    const start = d.getUTCDate() === 1 && (zoom !== "Month" || d.getUTCMonth() % 3 === 0);
-    if (day === range.min || start) starts.push({ day, major: start });
+    const start = d.getUTCDate() === 1 && (zoom !== "Month" || d.getUTCMonth() === 0);
+    if (day === range.min || start) out.push({ x: (day - range.min) * ppd, label: label(d), major: start });
   }
   // drop the left-edge heading when a boundary follows right after it
-  if (starts.length > 1 && (starts[1].day - starts[0].day) * ppd < MIN_TICK_GAP_WIDE * 2) starts.shift();
-  return starts.map(({ day, major }, i) => ({
-    x: (day - range.min) * ppd,
-    label: label(new Date(day * MS_PER_DAY), ((starts[i + 1]?.day ?? range.max + 1) - day) * ppd),
-    major,
-  }));
+  if (out.length > 1 && out[1].x - out[0].x < MIN_TICK_GAP_WIDE * 2) out.shift();
+  return out;
 }
-
-// the quarter a day is in ("Q1")
-export const quarterOf = (d: Date): string => `Q${Math.floor(d.getUTCMonth() / 3) + 1}`;

@@ -1,5 +1,5 @@
 // Tests for date-filter resolution/matching and progress-line geometry
-import { revealSpan, resolveDateValue, matchDate, dayIndex, dayToStr, todayIndex, progressLineX, buildProgressLine, buildTicks, buildBands, computeRange, extendChunk, extendLimit, growPad, padRange, padToCover, nearEdge, fixedOffset, formatDate, quarterOf } from "./timeline.mjs";
+import { revealSpan, resolveDateValue, matchDate, dayIndex, dayToStr, todayIndex, progressLineX, buildProgressLine, buildTicks, buildBands, computeRange, extendChunk, extendLimit, growPad, padRange, padToCover, nearEdge, fixedOffset, formatDate } from "./timeline.mjs";
 
 let pass = 0;
 let fail = 0;
@@ -140,9 +140,8 @@ check("numeric formats are unchanged", formatDate("2026-11-24", "YYYY/MM/DD") ==
 // the band: the current month at the left edge, then one per month
 const band = buildBands({ min: dayIndex("2026-10-10"), max: dayIndex("2026-12-05") }, "Week", 16, (d) => `${d.getUTCMonth() + 1}`);
 check("band: October (left edge), November, December", band.map((b) => b.label).join(" ") === "10 11 12" && band[0].x === 0 && band[1].major);
-const quarterBand = buildBands({ min: dayIndex("2026-11-10"), max: dayIndex("2027-04-10") }, "Month", 5, (d, w) => `${quarterOf(d)} ${d.getUTCFullYear()} ${w}px`);
-check("band (Month): a heading per quarter, each told its own width", quarterBand.map((b) => b.label).join(", ") === "Q4 2026 260px, Q1 2027 450px, Q2 2027 50px");
-check("quarters turn in January, April, July and October", ["01-01", "03-31", "04-01", "06-30", "07-01", "09-30", "10-01", "12-31"].map((x) => quarterOf(new Date(`2027-${x}T00:00:00Z`))).join(" ") === "Q1 Q1 Q2 Q2 Q3 Q3 Q4 Q4");
+const yearBand = buildBands({ min: dayIndex("2026-11-10"), max: dayIndex("2027-02-01") }, "Month", 5, (d) => `${d.getUTCFullYear()}`);
+check("band (Month): only the year breaks", yearBand.map((b) => b.label).join(" ") === "2026 2027");
 const tight = buildBands({ min: dayIndex("2026-10-30"), max: dayIndex("2026-11-20") }, "Week", 16, (d) => `${d.getUTCMonth() + 1}`);
 check("band: no left-edge label when the month changes right away", tight.map((b) => b.label).join(" ") === "11");
 

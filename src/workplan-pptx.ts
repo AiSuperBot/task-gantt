@@ -14,17 +14,6 @@ function font(text: string) {
   const rtl = /^[^\p{L}]*[֐-ࣿיִ-﷿ﹰ-﻿]/u.test(text);
   return { fontFace: "Arial", wrap: false, lang: rtl ? "he-IL" : "en-US", rtlMode: rtl };
 }
-// PowerPoint orders a text in two directions by the language of each run, not by its letters (Win11 in a right-to-left name comes out as 11Win).
-// So each stretch in the other direction, up to its last letter or digit before the text turns back, is a run of its own: as Obsidian shows it
-const LTR_IN_RTL = /(\d*\p{Script=Latin}(?:[^\p{Script=Hebrew}\p{Script=Arabic}]*[\p{Script=Latin}\d])?)/u;
-const RTL_IN_LTR = /([\p{Script=Hebrew}\p{Script=Arabic}](?:[^\p{Script=Latin}]*[\p{Script=Hebrew}\p{Script=Arabic}\d])?)/u;
-function runs(text: string): string | { text: string; options: { lang: string; rtlMode: boolean; breakLine: boolean } }[] {
-  const { rtlMode, lang } = font(text);
-  const other = rtlMode ? LTR_IN_RTL : RTL_IN_LTR;
-  if (!other.test(text)) return text;
-  const lines = text.split("\n").map((line) => line.split(other).map((part, i) => ({ part, lang: i % 2 ? (rtlMode ? "en-US" : "he-IL") : lang })).filter((x) => x.part));
-  return lines.flatMap((parts, n) => parts.map((x, i) => ({ text: x.part, options: { lang: x.lang, rtlMode, breakLine: i === parts.length - 1 && n < lines.length - 1 } })));
-}
 const INK = "1F2937";
 const MUTED = "6B7280";
 const DARK = "334155"; // people, the Gregorian months, routine work
@@ -74,7 +63,7 @@ function clipArrow(s: Slide, x: number, y: number, right: boolean, color: string
 
 // a name beside its box or milestone, on the slide's white so today's line and the grid pass behind it as they do behind a box
 function besideText(s: Slide, l: Side, muted: boolean): void {
-  s.addText(runs(l.text), { ...at(l), ...font(l.text), fill: { color: WHITE }, fontSize: l.size, color: muted ? MUTED : INK, align: l.align, valign: "middle", margin: 0 });
+  s.addText(l.text, { ...at(l), ...font(l.text), fill: { color: WHITE }, fontSize: l.size, color: muted ? MUTED : INK, align: l.align, valign: "middle", margin: 0 });
 }
 
 function outcomeStyle(outcome:Outcome|undefined, color:string, look:Look) {
@@ -85,7 +74,7 @@ function outcomeStyle(outcome:Outcome|undefined, color:string, look:Look) {
 }
 function drawBar(s: Slide, b: Bar): void {
   const st = outcomeStyle(b.outcome,b.color,b.look);
-  s.addText(runs(b.text), {
+  s.addText(b.text, {
     ...at(b),
     ...font(b.text),
     shape: "roundRect",
@@ -118,20 +107,20 @@ export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promi
   plan.pages.forEach((page, i) => {
     const s = pptx.addSlide();
     s.addText(plan.title.text, { ...at(plan.title), ...font(plan.title.text), fontSize: plan.title.size, bold: true, color: INK, align: "right", valign: "top", margin: 0 });
-    s.addText(runs(plan.subtitle.text), { ...at(plan.subtitle), ...font(plan.subtitle.text), fontSize: plan.subtitle.size, color: MUTED, align: "right", valign: "top", margin: 0 });
+    s.addText(plan.subtitle.text, { ...at(plan.subtitle), ...font(plan.subtitle.text), fontSize: plan.subtitle.size, color: MUTED, align: "right", valign: "top", margin: 0 });
 
     for (const e of plan.legend) {
       if (e.kind === "external") {
         linkIcon(s, e.x + e.w - MARK.icon / 2, e.y + e.h / 2, INK);
-        s.addText(runs(e.text), { ...at(e), w: e.w - MARK.icon, ...font(e.text), fontSize: e.size, color: INK, align: "right", valign: "middle", margin: 0 });
+        s.addText(e.text, { ...at(e), w: e.w - MARK.icon, ...font(e.text), fontSize: e.size, color: INK, align: "right", valign: "middle", margin: 0 });
         continue;
       }
       const st = style(e.kind === "category" ? "plain" : e.kind, e.color);
-      s.addText(runs(e.text), { ...at(e), ...font(e.text), shape: "roundRect", rectRadius: radius(e), fill: { color: st.fill }, line: st.line, fontSize: e.size, color: st.ink, italic: e.kind === "unavailable", align: "center", valign: "middle", margin: 0 });
+      s.addText(e.text, { ...at(e), ...font(e.text), shape: "roundRect", rectRadius: radius(e), fill: { color: st.fill }, line: st.line, fontSize: e.size, color: st.ink, italic: e.kind === "unavailable", align: "center", valign: "middle", margin: 0 });
     }
 
     for (const m of plan.hebMonths) s.addText(m.text, { ...at(m), ...font(m.text), shape: "roundRect", rectRadius: radius(m), fill: { color: PALE }, fontSize: m.size, bold: true, color: "1E293B", align: "center", valign: "middle", margin: 0 });
-    for (const m of plan.months) s.addText(runs(m.text), { ...at(m), ...font(m.text), shape: "roundRect", rectRadius: radius(m), fill: { color: DARK }, fontSize: m.size, bold: true, color: WHITE, align: "center", valign: "middle", margin: 0 });
+    for (const m of plan.months) s.addText(m.text, { ...at(m), ...font(m.text), shape: "roundRect", rectRadius: radius(m), fill: { color: DARK }, fontSize: m.size, bold: true, color: WHITE, align: "center", valign: "middle", margin: 0 });
     const body = { y: plan.top - 0.04, h: page.bottom - plan.top + 0.04 };
     for (const x of plan.grid) s.addShape("line", { x, w: 0, ...body, line: { color: GRID, width: 0.75, dashType: "dash" } });
     // today runs behind the boxes, so it never crosses a name
@@ -142,7 +131,7 @@ export async function workPlanPptx(plan: WorkPlan, report?: ActualReport): Promi
 
     page.rows.forEach((r, k) => {
       if (k) s.addShape("line", { x: r.x, y: r.y, w: r.w, h: 0, line: { color: GRID, width: 0.75, dashType: "dash" } });
-      s.addText(runs(r.label.text), { ...at(r.label), ...font(r.label.text), shape: "roundRect", rectRadius: radius(r.label), fill: { color: DARK }, fontSize: r.label.size, bold: true, color: WHITE, align: "center", valign: "middle", margin: 0 });
+      s.addText(r.label.text, { ...at(r.label), ...font(r.label.text), shape: "roundRect", rectRadius: radius(r.label), fill: { color: DARK }, fontSize: r.label.size, bold: true, color: WHITE, align: "center", valign: "middle", margin: 0 });
       for (const b of r.bars) drawBar(s, b);
       for (const m of r.milestones) {
         const appearance=outcomeStyle(m.outcome,m.color,m.done?"done":"plain");
@@ -181,7 +170,7 @@ function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][],
     const values:PptxGenJS.TableCell[]=cells.map((lines,i)=>{
       const value=lines.join("\n");
       const fitted=fitText(lines.reduce((a,b)=>textEm(a)>textEm(b)?a:b,""),widths[i]-0.16,height,header?12:point,false,header);
-      return {text:runs(value),options:{fontFace:"Arial",fontSize:Math.min(header?12:point,fitted.size),bold:header,
+      return {text:value,options:{fontFace:"Arial",fontSize:Math.min(header?12:point,fitted.size),bold:header,
         align:"right",valign:"middle",color:header?WHITE:INK,fill:{color:header?DARK:WHITE},rtlMode:font(value).rtlMode,lang:font(value).lang}};
     });
     slide.addTable([values.reverse()],{x:left,y,w:widths.reduce((s,v)=>s+v,0),h:height,
@@ -192,7 +181,7 @@ function layTable(pptx:PptxGenJS, title:string, caption:string, rows:string[][],
     slide=pptx.addSlide();y=top;
     slide.addText(title,{...font(title),x:0.35,y:0.23,w:12.6,h:0.48,fontSize:24,bold:true,align:"right",color:INK,margin:0});
     const cap=fitText(caption,12.6,0.4,12,true); // a long caption (no saved plan) goes over two lines
-    slide.addText(runs(cap.text),{...font(caption),x:0.35,y:0.77,w:12.6,h:0.4,fontSize:cap.size,align:"right",valign:"top",color:MUTED,margin:0});
+    slide.addText(cap.text,{...font(caption),x:0.35,y:0.77,w:12.6,h:0.4,fontSize:cap.size,align:"right",valign:"top",color:MUTED,margin:0});
     addRow(rows[0].map((c,i)=>wrap(c,widths[i],12,true)),0.52,true);
   }
   page();

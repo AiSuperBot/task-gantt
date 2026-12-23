@@ -5,7 +5,7 @@ import { outcomes, symbols, type Outcome } from "./actual";
 import type { Task } from "./types";
 import type { GanttSettings } from "./settings";
 import { anchorEnd, anchorStart, statusGroupOf } from "./model";
-import { dayIndex, dayToStr, quarterOf } from "./timeline";
+import { dayIndex, dayToStr } from "./timeline";
 import { byPerson, isSprint } from "./lanes";
 import { isOverdue } from "./filter";
 import { hashColor, toHex } from "./colors";
@@ -416,14 +416,13 @@ export function buildWorkPlan({ tasks, settings, period, board, today, marks }: 
   // the month headers: each month a box over its days (Hebrew months by their real dates); a name that doesn't fit whole is left out
   const heb = new Intl.DateTimeFormat("he-u-ca-hebrew", { month: "long", timeZone: "UTC" });
   const greg = new Intl.DateTimeFormat("he", { month: "long", timeZone: "UTC" });
-  const months = (name: (d: Date) => string, band: { y: number; h: number }, size: number): Label[] =>
-    monthSpans(s, n, (day) => name(new Date(day * DAY_MS))).map(({ name, from, to }) => {
+  const months = (fmt: Intl.DateTimeFormat, band: { y: number; h: number }, size: number): Label[] =>
+    monthSpans(s, n, (day) => fmt.format(new Date(day * DAY_MS))).map(({ name, from, to }) => {
       const w = (to - from) * dayW - 0.04;
       const fit = fitText(name, w - 0.08, band.h, size, false, true);
       return { x: xAt(to) + 0.02, y: band.y, w, h: band.h, text: fit.text === name ? name : "", size: fit.size };
     });
-  // a quarter is named in the slide's heading. Over half a year each month says which quarter it is in
-  const gregMonths = months((d) => (n > 100 ? `${greg.format(d)} · ${quarterOf(d)}` : greg.format(d)), MON, 12);
+  const gregMonths = months(greg, MON, 12);
 
   // the legend: the categories coloured boxes actually show, by name, then the markers in use
   const cats = new Map<string, Category>();
@@ -440,7 +439,7 @@ export function buildWorkPlan({ tasks, settings, period, board, today, marks }: 
     subtitle: { x: SLIDE.w - M - TITLE_W, y: 0.68, w: TITLE_W, h: 0.28, ...fitText(board ? `${period.label} · ${board}` : period.label, TITLE_W, 0.28, 13) },
     tasks: items.map(it => it.t),
     legend: flowLegend(marks ? [...new Set(marks.values())].map(outcome=>({kind:"category" as const,text:symbols[outcome]+" "+outcomes[outcome],color:outcome==="late"||outcome==="carried"?"#da6c6c":"#94a3b8"})) : entries),
-    hebMonths: months((d) => heb.format(d), HEB, 11),
+    hebMonths: months(heb, HEB, 11),
     months: gregMonths,
     grid: gregMonths.slice(1).map((m) => m.x + m.w + 0.02),
     today: today >= s && today < s + n ? xAt(today - s + 0.5) : undefined,
